@@ -211,6 +211,10 @@ function MyWorklistPage({ onNavigate, searchQuery = '', user, isOrgWorklist = fa
 
   useEffect(() => {
     setLocalItems(null);
+    // Keep an open request window in step with the refetched row, so e.g. a
+    // reporting manager who is also the Change Manager gets the Stage 2
+    // buttons back without closing and reopening it.
+    setSelectedCr(prev => (prev ? (worklistData?.items || []).find(i => i.id === prev.id) || prev : prev));
   }, [worklistData]);
 
   const handleAction = async (id, action, rejectionReason = '') => {
@@ -229,9 +233,13 @@ function MyWorklistPage({ onNavigate, searchQuery = '', user, isOrgWorklist = fa
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
         const decision = action === 'approve' ? 'Approved' : action === 'reject' ? 'Rejected' : action === 'implement' ? 'Implemented' : 'Draft';
-        const newStatus = action === 'approve' ? 'Approved' : action === 'reject' ? 'Rejected' : action === 'implement' ? 'Implemented' : 'Pending';
+        // Trust the server's resulting status: a Stage 1 (manager) approval
+        // leaves the request Pending at Stage 2, not Approved.
+        const newStatus = data?.data?.status || (action === 'approve' ? 'Approved' : action === 'reject' ? 'Rejected' : action === 'implement' ? 'Implemented' : 'Pending');
+        const newApprovalStage = data?.data?.approvalStage;
+        const isFinalDecision = !['pending', 'pending approval'].includes(String(newStatus).toLowerCase());
         const closedDate = (action === 'implement' || action === 'reject') ? new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
-        const approvedDate = (action === 'approve' || action === 'implement') ? new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
+        const approvedDate = ((action === 'approve' && isFinalDecision) || action === 'implement') ? new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
 
         const actionCommentText = rejectionReason || data?.data?.approvedComment || data?.data?.comment || '';
 
@@ -250,11 +258,12 @@ function MyWorklistPage({ onNavigate, searchQuery = '', user, isOrgWorklist = fa
             return {
               ...item,
               status: newStatus,
-              myDecision: decision,
+              approvalStage: newApprovalStage || item.approvalStage,
+              myDecision: isFinalDecision ? decision : item.myDecision,
               decidedBy: user?.name || 'Approver',
-              approvedBy: action === 'approve' ? (user?.name || 'Approver') : item.approvedBy,
+              approvedBy: action === 'approve' && isFinalDecision ? (user?.name || 'Approver') : item.approvedBy,
               approvedDate: approvedDate || item.approvedDate,
-              approvedComment: action === 'approve' ? actionCommentText : item.approvedComment,
+              approvedComment: action === 'approve' && isFinalDecision ? actionCommentText : item.approvedComment,
               rejectedComment: action === 'reject' ? actionCommentText : item.rejectedComment,
               rejectionReason: action === 'reject' ? actionCommentText : item.rejectionReason,
               implementedComment: action === 'implement' ? actionCommentText : item.implementedComment,
@@ -272,11 +281,12 @@ function MyWorklistPage({ onNavigate, searchQuery = '', user, isOrgWorklist = fa
             return {
               ...prev,
               status: newStatus,
-              myDecision: decision,
+              approvalStage: newApprovalStage || prev.approvalStage,
+              myDecision: isFinalDecision ? decision : prev.myDecision,
               decidedBy: user?.name || 'Approver',
-              approvedBy: action === 'approve' ? (user?.name || 'Approver') : prev.approvedBy,
+              approvedBy: action === 'approve' && isFinalDecision ? (user?.name || 'Approver') : prev.approvedBy,
               approvedDate: approvedDate || prev.approvedDate,
-              approvedComment: action === 'approve' ? actionCommentText : prev.approvedComment,
+              approvedComment: action === 'approve' && isFinalDecision ? actionCommentText : prev.approvedComment,
               rejectedComment: action === 'reject' ? actionCommentText : prev.rejectedComment,
               rejectionReason: action === 'reject' ? actionCommentText : prev.rejectionReason,
               implementedComment: action === 'implement' ? actionCommentText : prev.implementedComment,

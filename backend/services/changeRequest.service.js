@@ -562,8 +562,28 @@ export async function getVotersForCategory(categoryId, tx) {
   return voterKeys.map((key) => ({ id: key, userKey: key }));
 }
 
+// change_requests has no category-id column -- only subcategory_id and the
+// category *name* -- so the category id has to be resolved before the
+// category's Change Managers can be looked up.
+const resolveCategoryIdForRequest = async (changeRequest, tx) => {
+  if (changeRequest.subcategoryId) {
+    const subcat = await CatalogSubcategory.findByPk(changeRequest.subcategoryId, { attributes: ['categoryId'], transaction: tx });
+    if (subcat?.categoryId) return subcat.categoryId;
+  }
+  if (changeRequest.category) {
+    const cat = await CatalogCategory.findOne({
+      where: sequelize.where(sequelize.fn('LOWER', sequelize.col('name')), String(changeRequest.category).trim().toLowerCase()),
+      attributes: ['id'],
+      transaction: tx
+    });
+    if (cat) return cat.id;
+  }
+  return null;
+};
+
 const createApprovalSnapshot = async (changeRequest, tx) => {
-  const voters = await getVotersForCategory(changeRequest.categoryId, tx);
+  const categoryId = await resolveCategoryIdForRequest(changeRequest, tx);
+  const voters = await getVotersForCategory(categoryId, tx);
   if (voters.length > 0) {
     await ChangeRequestApproval.bulkCreate(
       voters.map((v) => ({
@@ -725,9 +745,11 @@ export const submitDraftChangeRequestService = async (id, actorId = null) => {
 
     await createApprovalSnapshot(cr, tx);
 
+    // Ownership was verified above, so the submitter is the request's own
+    // employee -- the emp_id the audit log's actor_id FK expects.
     await addAuditLog(
       {
-        actorId,
+        actorId: cr.employeeId || null,
         action: 'Submitted Draft CR',
         ref: id,
         detail: `Submitted draft Change Request ${id} ${cr.title} for Manager review.`
@@ -1362,8 +1384,10 @@ export const applyWorklistActionService = async ({ id, action, rejectionReason =
       {
         action: `CR ${decision}`,
         ref: changeRequest ? changeRequest.id : id,
-        detail: `${decision} by first responder approver (${actorId}). Comment: ${actionComment || 'None'}`,
-        actorId
+        detail: `${decision} by first responder approver ${actorName} (${deciderEmpId || 'unknown'}). Comment: ${actionComment || 'None'}`,
+        // hot_desk_audit_logs.actor_id is an FK to employees.emp_id, not the
+        // raw login key (a hot_desk_users.id) that actorId holds.
+        actorId: deciderEmpId
       },
       t
     );

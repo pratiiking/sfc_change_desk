@@ -12,7 +12,13 @@ import {
 
 const OAUTH_STATE_COOKIE = 'oauth_state';
 const isProd = process.env.NODE_ENV === 'production';
-const EMAIL_LOGIN_PASSWORD = 'QAZwsx1!';
+
+// Email + password sign-in is a development convenience only: production
+// must go through Microsoft SSO. It is also off whenever no password is
+// configured, so a missing .env value can never fall back to a known default.
+const EMAIL_LOGIN_PASSWORD = process.env.EMAIL_LOGIN_PASSWORD || '';
+const isEmailLoginEnabled = () => !isProd && EMAIL_LOGIN_PASSWORD.length > 0;
+const isMicrosoftLoginEnabled = () => Boolean(process.env.MICROSOFT_CLIENT_ID && process.env.MICROSOFT_CLIENT_SECRET);
 
 const parseCookies = (cookieHeader = '') =>
   cookieHeader.split(';').reduce((acc, part) => {
@@ -31,8 +37,23 @@ const setStateCookie = (res, value, maxAgeSeconds) => {
   );
 };
 
-// POST /api/auth/login  { email } -> { token, user }
+// GET /api/auth/config -> which sign-in methods the login page should offer
+export const authConfig = (req, res) => {
+  res.json({
+    success: true,
+    data: {
+      emailLoginEnabled: isEmailLoginEnabled(),
+      microsoftLoginEnabled: isMicrosoftLoginEnabled()
+    }
+  });
+};
+
+// POST /api/auth/login  { email, password } -> { token, user }  (development only)
 export const login = asyncHandler(async (req, res) => {
+  if (!isEmailLoginEnabled()) {
+    return res.status(403).json({ success: false, message: 'Email sign-in is disabled. Please sign in with Microsoft.' });
+  }
+
   const { email, password } = req.body || {};
 
   const providedPassword = Buffer.from(String(password || ''));

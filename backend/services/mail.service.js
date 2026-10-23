@@ -552,9 +552,16 @@ export const generateChangeRequestReportHtml = ({ cr, requesterName, approveUrl,
 
 // ---------- Low-level send ---------------------------------
 
-/** Never throws — returns a small status object. */
-export const sendMail = async ({ to, cc, subject, text, html, attachments, replyTo, from }) => {
-  const superAdminEmails = await fetchSuperAdminEmails();
+/**
+ * Never throws — returns a small status object.
+ *
+ * Super Admins are added to every message by default. Emails that carry a
+ * personal approve/reject/implement link must pass includeSuperAdmins: false,
+ * because that link acts as its named recipient without a login; Super Admins
+ * get a separate view-only copy instead (see sendViewOnlyCopy).
+ */
+export const sendMail = async ({ to, cc, subject, text, html, attachments, replyTo, from, includeSuperAdmins = true }) => {
+  const superAdminEmails = includeSuperAdmins ? await fetchSuperAdminEmails() : [];
   const rawToList = asList(to);
   const toList = Array.from(new Set([...rawToList, ...superAdminEmails].filter(Boolean)));
   const ccList = asList(cc).filter((a) => !toList.includes(a));
@@ -604,6 +611,38 @@ export const verifyMailTransport = async () => {
   }
 };
 
+// ---------- Action-link emails: approver copy vs view-only copy ----------
+//
+// An approve/reject/implement link is a signed token that acts as the person
+// it was issued to, with no login. So each such link goes only to that person.
+// Everyone else who used to be CC'd (the requester, Super Admins) gets one
+// view-only copy of the same email: identical details, but the action buttons
+// are replaced by viewOnlyActionBlock() and no token is ever generated for it.
+
+/** Replaces the action buttons in a view-only copy. */
+const viewOnlyActionBlock = (note = 'You are receiving this copy for your information. Only the assigned approver can act on this request.') => `
+    <div style="margin:22px 0 8px;padding:16px;background:#F1F5F9;border-radius:10px;border:1px solid #CBD5E1;text-align:center">
+      <div style="font:400 12px/1.5 Arial,sans-serif;color:#334155;margin-bottom:12px">${esc(note)}</div>
+      <a href="${appUrl()}/" style="display:inline-block;padding:11px 24px;background-color:#2563EB;color:#ffffff;font:700 13px Arial,sans-serif;text-decoration:none;border-radius:7px">
+        View in ChangeDesk
+      </a>
+    </div>
+  `;
+
+/**
+ * Sends the single view-only copy of an action email to copyTo (the people who
+ * used to be CC'd, e.g. requester/manager) and the Super Admins, excluding anyone
+ * who already got a personal approver copy.
+ */
+export const sendViewOnlyCopy = async ({ approverEmails = [], copyTo = [], mail }) => {
+  const approvers = new Set(asList(approverEmails).map((e) => e.trim().toLowerCase()));
+  const superAdmins = await fetchSuperAdminEmails();
+  const recipients = Array.from(new Set([...asList(copyTo), ...superAdmins].map((e) => e.trim().toLowerCase())))
+    .filter((e) => e && !approvers.has(e));
+  if (recipients.length === 0) return { skipped: 'no-recipients' };
+  return sendMail({ ...mail, to: recipients, cc: undefined, includeSuperAdmins: false });
+};
+
 // ---------- Templated emails ------------------------------
 
 /**
@@ -620,16 +659,17 @@ export const sendChangeRequestCreatedEmail = async ({ cr, requesterName, approve
   const to = asList(approverEmails);
   const recipients = to.length ? to : asList(env.MAIL_APPROVER_FALLBACK || 'approver@changedesk.local');
 
+  // recipientEmail === null builds the view-only copy: no token, no action links.
   const sendToOne = async (recipientEmail) => {
   const secret = process.env.JWT_SECRET || 'sfc-change-desk-secure-jwt-secret-key-2026';
-  const token = jwt.sign(
+  const token = recipientEmail ? jwt.sign(
     { crId: cr.id, stage: 'stage_2_review', approverEmail: recipientEmail },
     secret,
     { expiresIn: '7d' }
-  );
+  ) : null;
 
-  const approveUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&action=approve`;
-  const rejectUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&action=reject`;
+  const approveUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&action=approve` : null;
+  const rejectUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&action=reject` : null;
 
   const customEntries = extractCustomFields(cr);
   const submittedTime = formatCleanTime(cr.submittedAt || cr.createdAt);
@@ -775,6 +815,7 @@ export const sendChangeRequestCreatedEmail = async ({ cr, requesterName, approve
     </div>
 
     <!-- Action Decision Buttons -->
+    ${approveUrl ? `
     <div style="margin:22px 0 8px;padding:16px;background:#F1F5F9;border-radius:10px;border:1px solid #CBD5E1">
       <div style="font:700 12px Arial,sans-serif;color:#334155;margin-bottom:12px;text-align:center;letter-spacing:0.04em">
         CHANGE MANAGER ACTION REQUIRED
@@ -797,6 +838,7 @@ export const sendChangeRequestCreatedEmail = async ({ cr, requesterName, approve
         📎 Full request dossier with lifecycle is attached as <strong>${esc(cr.id)}_Details.html</strong>
       </div>
     </div>
+    ` : viewOnlyActionBlock()}
   `;
 
   const html = renderEmail({
@@ -824,7 +866,8 @@ export const sendChangeRequestCreatedEmail = async ({ cr, requesterName, approve
     `Start Date: ${startDate}\n\n` +
     (customEntries.length > 0 ? `Action & Specification Details:\n` + customEntries.map(([k, v]) => `${formatFieldLabel(k)}: ${v}`).join('\n') + `\n\n` : '') +
     (cr.justification ? `Business Justification:\n${cr.justification}\n\n` : '') +
-    `Approve Request: ${approveUrl}\nReject Request: ${rejectUrl}\n\nFull dossier attached as ${cr.id}_Details.html\n`;
+    (approveUrl ? `Approve Request: ${approveUrl}\nReject Request: ${rejectUrl}\n` : `View in ChangeDesk: ${appUrl()}/\n`) +
+    `\nFull dossier attached as ${cr.id}_Details.html\n`;
 
   const reportHtml = generateChangeRequestReportHtml({ cr, requesterName: reqName, approveUrl, rejectUrl });
 
@@ -837,10 +880,13 @@ export const sendChangeRequestCreatedEmail = async ({ cr, requesterName, approve
     }
   ];
 
-  return sendMail({ to: [recipientEmail], subject, text, html, attachments });
+  if (!recipientEmail) return { subject, text, html, attachments };
+  return sendMail({ to: [recipientEmail], subject, text, html, attachments, includeSuperAdmins: false });
   };
 
-  return Promise.all(recipients.map(sendToOne));
+  const results = await Promise.all(recipients.map(sendToOne));
+  await sendViewOnlyCopy({ approverEmails: recipients, mail: await sendToOne(null) });
+  return results;
 };
 
 /**
@@ -864,15 +910,16 @@ export const sendChangeRequestApprovedEmail = async ({
   const cc = Array.from(new Set([...asList(requesterEmail), ...asList(managerEmail)].filter(Boolean)));
   const recipients = to.length ? to : asList(env.MAIL_APPROVER_FALLBACK || 'implementer@changedesk.local');
 
+  // recipientEmail === null builds the view-only copy: no token, no implement link.
   const sendToOne = async (recipientEmail) => {
   const secret = process.env.JWT_SECRET || 'sfc-change-desk-secure-jwt-secret-key-2026';
-  const token = jwt.sign(
+  const token = recipientEmail ? jwt.sign(
     { crId: cr.id, approverEmail: recipientEmail, defaultAction: 'implement' },
     secret,
     { expiresIn: '7d' }
-  );
+  ) : null;
 
-  const implementUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&action=implement`;
+  const implementUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&action=implement` : null;
 
   const customEntries = extractCustomFields(cr);
   const startDate = formatCleanDate(cr.startDate);
@@ -1027,6 +1074,7 @@ export const sendChangeRequestApprovedEmail = async ({
     </div>
 
     <!-- Implementer Action Box -->
+    ${implementUrl ? `
     <div style="margin:22px 0 8px;padding:18px;background:#F1F5F9;border-radius:10px;border:1px solid #CBD5E1;text-align:center">
       <div style="font:700 12px Arial,sans-serif;color:#334155;margin-bottom:8px;letter-spacing:0.04em">
         CHANGE IMPLEMENTER ACTION REQUIRED
@@ -1047,6 +1095,7 @@ export const sendChangeRequestApprovedEmail = async ({
         Or open in portal: <a href="${worklistUrl}" style="color:#0D9488;text-decoration:underline">Open Worklist</a> · Full dossier attached as <strong>${esc(cr.id)}_Details.html</strong>
       </div>
     </div>
+    ` : viewOnlyActionBlock('You are receiving this copy for your information. Only the assigned Change Implementer can mark this request as implemented.')}
   `;
 
   const html = renderEmail({
@@ -1066,7 +1115,7 @@ export const sendChangeRequestApprovedEmail = async ({
     `Employee Email: ${cr.employeeEmail || requesterEmail || '—'}\n` +
     `Category: ${cr.category} (${cr.subCategory || 'Standard'})\n` +
     `Start Date: ${startDate}\n\n` +
-    `Mark as Implemented: ${implementUrl}\n` +
+    (implementUrl ? `Mark as Implemented: ${implementUrl}\n` : `View in ChangeDesk: ${appUrl()}/\n`) +
     `Open Worklist: ${worklistUrl}\n\nFull dossier attached as ${cr.id}_Details.html\n`;
 
   const reportHtml = generateChangeRequestReportHtml({ cr, requesterName: reqName, approveUrl: null, rejectUrl: null, implementUrl });
@@ -1079,10 +1128,13 @@ export const sendChangeRequestApprovedEmail = async ({
     }
   ];
 
-  return sendMail({ to: [recipientEmail], cc, subject, text, html, attachments });
+  if (!recipientEmail) return { subject, text, html, attachments };
+  return sendMail({ to: [recipientEmail], subject, text, html, attachments, includeSuperAdmins: false });
   };
 
-  return Promise.all(recipients.map(sendToOne));
+  const results = await Promise.all(recipients.map(sendToOne));
+  await sendViewOnlyCopy({ approverEmails: recipients, copyTo: cc, mail: await sendToOne(null) });
+  return results;
 };
 
 /** Change request marked as Implemented → notify Requester (+ manager & Change Manager as CC). */
@@ -1426,18 +1478,19 @@ export const sendPreSpendCreatedEmail = async ({ preSpend, requesterName, reques
   const to = asList(approverEmails);
   const recipients = to.length ? to : asList(env.MAIL_APPROVER_FALLBACK || 'prespend-admin@changedesk.local');
 
+  // recipientEmail === null builds the view-only copy: no token, no action links.
   const sendToOne = async (recipientEmail) => {
   const worklistUrl = `${appUrl()}/`;
 
   const secret = process.env.JWT_SECRET || 'sfc-change-desk-secure-jwt-secret-key-2026';
-  const token = jwt.sign(
+  const token = recipientEmail ? jwt.sign(
     { preSpendId: preSpend.id, approverEmail: recipientEmail },
     secret,
     { expiresIn: '7d' }
-  );
+  ) : null;
 
-  const approveUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=prespend&action=approve`;
-  const rejectUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=prespend&action=reject`;
+  const approveUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=prespend&action=approve` : null;
+  const rejectUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=prespend&action=reject` : null;
 
   const submittedTime = formatCleanTime(preSpend.createdAt);
   const neededByDate = formatCleanDate(preSpend.neededByDate);
@@ -1552,6 +1605,7 @@ export const sendPreSpendCreatedEmail = async ({ preSpend, requesterName, reques
     </div>
 
     <!-- Action Decision Buttons -->
+    ${approveUrl ? `
     <div style="margin:22px 0 8px;padding:16px;background:#F1F5F9;border-radius:10px;border:1px solid #CBD5E1">
       <div style="font:700 12px Arial,sans-serif;color:#334155;margin-bottom:12px;text-align:center;letter-spacing:0.04em">
         PRE-SPEND APPROVAL ACTION REQUIRED
@@ -1574,6 +1628,7 @@ export const sendPreSpendCreatedEmail = async ({ preSpend, requesterName, reques
         Quotations and vendor documents are attached directly to this email.
       </div>
     </div>
+    ` : viewOnlyActionBlock()}
   `;
 
   const html = renderEmail({
@@ -1590,24 +1645,20 @@ export const sendPreSpendCreatedEmail = async ({ preSpend, requesterName, reques
     `Requester: ${reqName} (${reqEmail})\n` +
     `Amount: ${amountFormatted}\n` +
     `Category: ${preSpend.category} - ${preSpend.subcategory}\n` +
-    `Approve: ${approveUrl}\n` +
-    `Reject: ${rejectUrl}\n`;
+    (approveUrl ? `Approve: ${approveUrl}\nReject: ${rejectUrl}\n` : `View in ChangeDesk: ${appUrl()}/\n`);
 
   const vendorAttachments = extractVendorAttachments(preSpend.vendors);
   const attachments = [...mailAttachments(), ...vendorAttachments];
 
-  return sendMail({
-    to: [recipientEmail],
-    cc: reqEmail ? [reqEmail] : undefined,
-    replyTo: reqEmail || undefined,
-    subject,
-    text,
-    html,
-    attachments
-  });
+  const mail = { replyTo: reqEmail || undefined, subject, text, html, attachments };
+  if (!recipientEmail) return mail;
+  return sendMail({ ...mail, to: [recipientEmail], includeSuperAdmins: false });
   };
 
-  return Promise.all(recipients.map(sendToOne));
+  const results = await Promise.all(recipients.map(sendToOne));
+  const requesterCopyTo = preSpend.requesterEmail || requesterEmail || '';
+  await sendViewOnlyCopy({ approverEmails: recipients, copyTo: requesterCopyTo, mail: await sendToOne(null) });
+  return results;
 };
 
 /**
@@ -1689,18 +1740,19 @@ export const sendTravelCreatedEmail = async ({ travelReq, requesterName, request
   const to = asList(approverEmails);
   const recipients = to.length ? to : asList(env.MAIL_APPROVER_FALLBACK || 'travel-admin@changedesk.local');
 
+  // recipientEmail === null builds the view-only copy: no token, no action links.
   const sendToOne = async (recipientEmail) => {
   const worklistUrl = `${appUrl()}/`;
 
   const secret = process.env.JWT_SECRET || 'sfc-change-desk-secure-jwt-secret-key-2026';
-  const token = jwt.sign(
+  const token = recipientEmail ? jwt.sign(
     { travelId: travelReq.id, approverEmail: recipientEmail },
     secret,
     { expiresIn: '7d' }
-  );
+  ) : null;
 
-  const approveUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=travel&action=approve`;
-  const rejectUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=travel&action=reject`;
+  const approveUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=travel&action=approve` : null;
+  const rejectUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=travel&action=reject` : null;
 
   const submittedTime = formatCleanTime(travelReq.createdAt);
   const departureDate = formatCleanDate(travelReq.departureDate);
@@ -1790,6 +1842,7 @@ export const sendTravelCreatedEmail = async ({ travelReq, requesterName, request
     </div>
 
     <!-- Action Decision Buttons -->
+    ${approveUrl ? `
     <div style="margin:22px 0 8px;padding:16px;background:#F1F5F9;border-radius:10px;border:1px solid #CBD5E1">
       <div style="font:700 12px Arial,sans-serif;color:#334155;margin-bottom:12px;text-align:center;letter-spacing:0.04em">
         ${isShortNotice ? 'BOARD APPROVAL REQUIRED' : 'TRAVEL DESK ACTION REQUIRED'}
@@ -1809,6 +1862,7 @@ export const sendTravelCreatedEmail = async ({ travelReq, requesterName, request
         </tr>
       </table>
     </div>
+    ` : viewOnlyActionBlock()}
   `;
 
   const html = renderEmail({
@@ -1825,21 +1879,17 @@ export const sendTravelCreatedEmail = async ({ travelReq, requesterName, request
     `Traveller: ${travellerName} (${travellerEmail})\n` +
     `Route: ${travelReq.fromLocation} to ${travelReq.toLocation}\n` +
     `Departure: ${departureDate}\n` +
-    `Approve: ${approveUrl}\n` +
-    `Reject: ${rejectUrl}\n`;
+    (approveUrl ? `Approve: ${approveUrl}\nReject: ${rejectUrl}\n` : `View in ChangeDesk: ${appUrl()}/\n`);
 
-  return sendMail({
-    to: [recipientEmail],
-    cc: travellerEmail ? [travellerEmail] : undefined,
-    replyTo: travellerEmail || undefined,
-    subject,
-    text,
-    html,
-    attachments: mailAttachments()
-  });
+  const mail = { replyTo: travellerEmail || undefined, subject, text, html, attachments: mailAttachments() };
+  if (!recipientEmail) return mail;
+  return sendMail({ ...mail, to: [recipientEmail], includeSuperAdmins: false });
   };
 
-  return Promise.all(recipients.map(sendToOne));
+  const results = await Promise.all(recipients.map(sendToOne));
+  const travellerCopyTo = travelReq.travellerEmail || requesterEmail || '';
+  await sendViewOnlyCopy({ approverEmails: recipients, copyTo: travellerCopyTo, mail: await sendToOne(null) });
+  return results;
 };
 
 /**
@@ -1908,9 +1958,10 @@ export const sendTravelDecisionEmail = async ({ travelReq, action, comment, deci
 // MANAGER REVIEW & 24H REMINDER BUILDERS
 // ============================================================================
 
-export const buildChangeRequestManagerInvitationEmail = async (cr) => {
+// viewOnly: true builds the Super Admin copy -- no token, no action links.
+export const buildChangeRequestManagerInvitationEmail = async (cr, { viewOnly = false } = {}) => {
   const secret = process.env.JWT_SECRET || 'sfc-change-desk-secure-jwt-secret-key-2026';
-  const token = jwt.sign(
+  const token = viewOnly ? null : jwt.sign(
     {
       crId: cr.id,
       stage: 'manager_review',
@@ -1921,8 +1972,8 @@ export const buildChangeRequestManagerInvitationEmail = async (cr) => {
     { expiresIn: '7d' }
   );
 
-  const approveUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=cr&action=approve`;
-  const rejectUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=cr&action=reject`;
+  const approveUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=cr&action=approve` : null;
+  const rejectUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=cr&action=reject` : null;
   const reqName = cr.employeeName || cr.requester || 'Requester';
 
   const customEntries = extractCustomFields(cr);
@@ -2078,6 +2129,7 @@ export const buildChangeRequestManagerInvitationEmail = async (cr) => {
     </div>
 
     <!-- Manager Decision Action Buttons -->
+    ${approveUrl ? `
     <div style="margin:22px 0 8px;padding:16px;background:#F1F5F9;border-radius:10px;border:1px solid #CBD5E1">
       <div style="font:700 12px Arial,sans-serif;color:#334155;margin-bottom:12px;text-align:center;letter-spacing:0.04em">
         STAGE 1: REPORTING MANAGER ACTION REQUIRED
@@ -2100,6 +2152,7 @@ export const buildChangeRequestManagerInvitationEmail = async (cr) => {
         Approval and Rejection both require mandatory review comments on the decision page.
       </div>
     </div>
+    ` : viewOnlyActionBlock('You are receiving this copy for your information. Only the reporting manager can act on this request.')}
   `;
 
   const html = renderEmail({
@@ -2125,7 +2178,7 @@ export const buildChangeRequestManagerInvitationEmail = async (cr) => {
     `Start Date: ${startDate}\n\n` +
     (customEntries.length > 0 ? `Action & Specification Details:\n` + customEntries.map(([k, v]) => `${formatFieldLabel(k)}: ${v}`).join('\n') + `\n\n` : '') +
     (cr.justification ? `Business Justification:\n${cr.justification}\n\n` : '') +
-    `Approve Request: ${approveUrl}\nReject Request: ${rejectUrl}\n`;
+    (approveUrl ? `Approve Request: ${approveUrl}\nReject Request: ${rejectUrl}\n` : `View in ChangeDesk: ${appUrl()}/\n`);
 
   const reportHtml = generateChangeRequestReportHtml({ cr, requesterName: reqName, approveUrl, rejectUrl });
 
@@ -2144,9 +2197,10 @@ export const buildChangeRequestManagerInvitationEmail = async (cr) => {
   };
 };
 
-export const buildPreSpendManagerInvitationEmail = async (ps) => {
+// viewOnly: true builds the Super Admin copy -- no token, no action links.
+export const buildPreSpendManagerInvitationEmail = async (ps, { viewOnly = false } = {}) => {
   const secret = process.env.JWT_SECRET || 'sfc-change-desk-secure-jwt-secret-key-2026';
-  const token = jwt.sign(
+  const token = viewOnly ? null : jwt.sign(
     {
       preSpendId: ps.id,
       stage: 'manager_review',
@@ -2157,8 +2211,8 @@ export const buildPreSpendManagerInvitationEmail = async (ps) => {
     { expiresIn: '7d' }
   );
 
-  const approveUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=prespend&action=approve`;
-  const rejectUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=prespend&action=reject`;
+  const approveUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=prespend&action=approve` : null;
+  const rejectUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=prespend&action=reject` : null;
   const amountFormatted = formatCurrencyINR(ps.estimatedAmount);
   const submittedTime = formatCleanTime(ps.submittedAt || ps.createdAt);
   const neededByDate = formatCleanDate(ps.neededByDate);
@@ -2280,6 +2334,7 @@ export const buildPreSpendManagerInvitationEmail = async (ps) => {
     </div>
 
     <!-- Manager Decision Action Buttons -->
+    ${approveUrl ? `
     <div style="margin:22px 0 8px;padding:16px;background:#F1F5F9;border-radius:10px;border:1px solid #CBD5E1">
       <div style="font:700 12px Arial,sans-serif;color:#334155;margin-bottom:12px;text-align:center;letter-spacing:0.04em">
         STAGE 1: REPORTING MANAGER ACTION REQUIRED
@@ -2302,6 +2357,7 @@ export const buildPreSpendManagerInvitationEmail = async (ps) => {
         Vendor quotations and PDFs are attached directly to this email for review.
       </div>
     </div>
+    ` : viewOnlyActionBlock('You are receiving this copy for your information. Only the reporting manager can act on this request.')}
   `;
 
   const html = renderEmail({
@@ -2314,15 +2370,17 @@ export const buildPreSpendManagerInvitationEmail = async (ps) => {
   const vendorAttachments = extractVendorAttachments(ps.vendors);
   return {
     subject,
-    text: `Manager Review Required: ${ps.requestCode}\nRequester: ${reqName}\nAmount: ${amountFormatted}\nApprove: ${approveUrl}\nReject: ${rejectUrl}`,
+    text: `Manager Review Required: ${ps.requestCode}\nRequester: ${reqName}\nAmount: ${amountFormatted}\n` +
+      (approveUrl ? `Approve: ${approveUrl}\nReject: ${rejectUrl}` : `View in ChangeDesk: ${appUrl()}/`),
     html,
     attachments: [...mailAttachments(), ...vendorAttachments]
   };
 };
 
-export const buildTravelManagerInvitationEmail = async (tr) => {
+// viewOnly: true builds the Super Admin copy -- no token, no action links.
+export const buildTravelManagerInvitationEmail = async (tr, { viewOnly = false } = {}) => {
   const secret = process.env.JWT_SECRET || 'sfc-change-desk-secure-jwt-secret-key-2026';
-  const token = jwt.sign(
+  const token = viewOnly ? null : jwt.sign(
     {
       travelId: tr.id,
       stage: 'manager_review',
@@ -2333,8 +2391,8 @@ export const buildTravelManagerInvitationEmail = async (tr) => {
     { expiresIn: '7d' }
   );
 
-  const approveUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=travel&action=approve`;
-  const rejectUrl = `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=travel&action=reject`;
+  const approveUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=travel&action=approve` : null;
+  const rejectUrl = token ? `${appUrl()}/approval-action?token=${encodeURIComponent(token)}&module=travel&action=reject` : null;
 
   const submittedTime = formatCleanTime(tr.createdAt || tr.submittedAt);
   const departureDate = formatCleanDate(tr.departureDate);
@@ -2433,6 +2491,7 @@ export const buildTravelManagerInvitationEmail = async (tr) => {
     </div>
 
     <!-- Manager Decision Action Buttons -->
+    ${approveUrl ? `
     <div style="margin:22px 0 8px;padding:16px;background:#F1F5F9;border-radius:10px;border:1px solid #CBD5E1">
       <div style="font:700 12px Arial,sans-serif;color:#334155;margin-bottom:12px;text-align:center;letter-spacing:0.04em">
         STAGE 1: REPORTING MANAGER ACTION REQUIRED
@@ -2455,6 +2514,7 @@ export const buildTravelManagerInvitationEmail = async (tr) => {
         Review notes and reasons are required when recording your approval or rejection decision.
       </div>
     </div>
+    ` : viewOnlyActionBlock('You are receiving this copy for your information. Only the reporting manager can act on this request.')}
   `;
 
   const html = renderEmail({
@@ -2466,7 +2526,8 @@ export const buildTravelManagerInvitationEmail = async (tr) => {
 
   return {
     subject,
-    text: `Manager Review Required: ${tr.requestCode}\nTraveller: ${travellerName}\nRoute: ${tr.fromLocation} to ${tr.toLocation}\nApprove: ${approveUrl}\nReject: ${rejectUrl}`,
+    text: `Manager Review Required: ${tr.requestCode}\nTraveller: ${travellerName}\nRoute: ${tr.fromLocation} to ${tr.toLocation}\n` +
+      (approveUrl ? `Approve: ${approveUrl}\nReject: ${rejectUrl}` : `View in ChangeDesk: ${appUrl()}/`),
     html,
     attachments: mailAttachments()
   };

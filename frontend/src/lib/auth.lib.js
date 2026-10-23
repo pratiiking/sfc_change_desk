@@ -47,6 +47,19 @@ export const login = async (email, password) => {
 
 export const MICROSOFT_LOGIN_URL = `${AUTH_BASE_URL}/microsoft`;
 
+// Which sign-in methods the backend allows. Email sign-in is development-only;
+// if the config can't be read, fall back to Microsoft only (never the email form).
+export const fetchAuthConfig = async () => {
+  try {
+    const res = await fetch(`${AUTH_BASE_URL}/config`);
+    const body = await res.json();
+    if (res.ok && body.success && body.data) return body.data;
+  } catch {
+    /* fall through to the safe default */
+  }
+  return { emailLoginEnabled: false, microsoftLoginEnabled: true };
+};
+
 // Exchanges the single-use code from the SSO redirect for the real session token.
 // The redirect never carries the JWT itself, only this short-lived opaque code.
 export const exchangeSsoCode = async (code) => {

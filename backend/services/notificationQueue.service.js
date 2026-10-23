@@ -1,7 +1,7 @@
 import { Op } from 'sequelize';
 import { sequelize } from '../config/database.js';
 import { NotificationJob } from '../models/NotificationJob.js';
-import { sendMail, buildChangeRequestManagerInvitationEmail, buildPreSpendManagerInvitationEmail, buildTravelManagerInvitationEmail } from './mail.service.js';
+import { sendMail, sendViewOnlyCopy, buildChangeRequestManagerInvitationEmail, buildPreSpendManagerInvitationEmail, buildTravelManagerInvitationEmail } from './mail.service.js';
 import { ChangeRequest, PreSpendRequest, TravelRequest } from '../models/index.js';
 import { isManagerReviewStage } from '../config/approvalWorkflow.js';
 
@@ -105,16 +105,27 @@ export const processNotificationJobs = async () => {
         }
         const mailPayload = await buildMail(request);
 
+        // The invitation's approve/reject link acts as the manager without a
+        // login, so it goes to the manager alone (no Super Admin auto-add).
         const sendRes = await sendMail({
           to: job.recipientEmail,
           cc: mailPayload.cc,
           subject: mailPayload.subject,
           text: mailPayload.text,
           html: mailPayload.html,
-          attachments: mailPayload.attachments
+          attachments: mailPayload.attachments,
+          includeSuperAdmins: false
         });
 
         if (sendRes.sent || sendRes.skipped) {
+          // Super Admins get one view-only copy, sent only after the manager's
+          // copy succeeded so a retried job can't send it twice.
+          try {
+            const viewOnlyPayload = await buildMail(request, { viewOnly: true });
+            await sendViewOnlyCopy({ approverEmails: [job.recipientEmail], mail: viewOnlyPayload });
+          } catch (copyErr) {
+            console.error(`[NotificationWorker] Job ${job.id} view-only copy failed:`, copyErr.message);
+          }
           await job.destroy();
         } else if (job.attempts + 1 >= job.maxAttempts) {
           console.error(`[NotificationWorker] Job ${job.id} (${job.module}/${job.requestId}) exhausted retries: ${sendRes.error || 'Unknown send failure'}`);
