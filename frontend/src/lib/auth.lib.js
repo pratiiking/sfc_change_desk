@@ -47,8 +47,9 @@ export const login = async (email, password) => {
 
 export const MICROSOFT_LOGIN_URL = `${AUTH_BASE_URL}/microsoft`;
 
-// Which sign-in methods the backend allows. Email sign-in is development-only;
-// if the config can't be read, fall back to Microsoft only (never the email form).
+// Which sign-in methods the backend allows. Email sign-in is on only when the
+// server has a password configured; if the config can't be read, fall back to
+// Microsoft only (never the email form).
 export const fetchAuthConfig = async () => {
   try {
     const res = await fetch(`${AUTH_BASE_URL}/config`);

@@ -1,0 +1,6 @@
+- generic [ref=e4]:
+  - img "ST FOX" [ref=e6]
+  - generic [ref=e7]:
+    - textbox "you@stfox.com" [ref=e8]
+    - textbox "Password" [ref=e9]
+    - button "Sign In" [ref=e10] [cursor=pointer]

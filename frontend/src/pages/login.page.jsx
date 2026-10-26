@@ -7,7 +7,7 @@ export default function LoginPage({ onLogin, onLoginSuccess }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  // null until loaded; email sign-in is only offered when the backend allows it (development).
+  // null until loaded; email sign-in is only offered when the backend allows it (a password is configured).
   const [authConfig, setAuthConfig] = useState(null);
   const { theme } = useTheme();
 
@@ -145,7 +145,7 @@ export default function LoginPage({ onLogin, onLoginSuccess }) {
         </div>
         )}
 
-        {/* Email Sign-in Form (development only; hidden unless the backend enables it) */}
+        {/* Email Sign-in Form (hidden unless the backend has email sign-in configured) */}
         {showEmailLogin && (
         <form onSubmit={handleLogin} className="flex w-full flex-col gap-[0.85rem]">
           <input

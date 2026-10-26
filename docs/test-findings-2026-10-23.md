@@ -27,10 +27,10 @@ All test records have titles, item descriptions or purposes starting with `[AUTO
 - **This is the "reporting manager is also the Change Manager" problem.** That case fails at Stage 2 because Stage 2 fails for everyone.
 
 ### 2. One shared, hardcoded login password for every account (FIXED)
-- **Decision:** Microsoft SSO in production; email sign-in in development only.
-- **Fix:** the password moved from the code to `EMAIL_LOGIN_PASSWORD` in `backend/.env`. Email sign-in is refused when `NODE_ENV=production` or when no password is set. The login rate limit is back on (20 attempts per 15 minutes per IP). A new `GET /api/auth/config` endpoint lets the login page hide the email form when it is off.
-- **Verified:** in development, the right password returns 200, a wrong one 401, and the 21st attempt 429. In production mode, email sign-in returns 403. The frontend build passes.
-- **Still to do outside the code:** the old password is in git history, so treat it as known. Production also needs `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` set, or nobody can sign in.
+- **Decision:** first "Microsoft SSO in production, email sign-in in development only". Changed on October 26, 2026: email sign-in stays available in production too.
+- **Fix:** the password moved from the code to `EMAIL_LOGIN_PASSWORD` in `backend/.env`. Email sign-in works in every environment when that value is set, and is refused when it is empty. The login rate limit is back on (20 attempts per 15 minutes per IP). A new `GET /api/auth/config` endpoint lets the login page hide the email form when it is off.
+- **Verified:** in development, the right password returns 200, a wrong one 401, and the 21st attempt 429. After the October 26 change, a production-mode server with the password set returns 200 for the right password and 401 for a wrong one; with the password empty it returns 403. The frontend build passes.
+- **Still to do outside the code:** the old password is in git history, so treat it as known. The production server's `.env` needs `EMAIL_LOGIN_PASSWORD` set, or email sign-in is off there.
 - [auth.controller.js:15](../backend/controllers/auth.controller.js#L15) checks every email login against one constant in the source code.
 - The login rate limiter is switched off on purpose: [rateLimit.middleware.js:7](../backend/middlewares/rateLimit.middleware.js#L7).
 - Anyone with access to the repository can sign in as any active employee, including Super Admins.
