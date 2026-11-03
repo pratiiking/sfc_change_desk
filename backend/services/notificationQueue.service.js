@@ -2,7 +2,7 @@ import { Op } from 'sequelize';
 import { sequelize } from '../config/database.js';
 import { NotificationJob } from '../models/NotificationJob.js';
 import { sendMail, sendViewOnlyCopy, buildChangeRequestManagerInvitationEmail, buildPreSpendManagerInvitationEmail, buildTravelManagerInvitationEmail } from './mail.service.js';
-import { ChangeRequest, PreSpendRequest, TravelRequest } from '../models/index.js';
+import { ChangeRequest, PreSpendRequest, TravelRequest, Employee } from '../models/index.js';
 import { isManagerReviewStage } from '../config/approvalWorkflow.js';
 
 let workerInterval = null;
@@ -74,12 +74,19 @@ export const processNotificationJobs = async () => {
 
       if (updated === 0) continue; // Claimed by another worker
 
-      // Re-verify request stage and cycle before sending, using the live row
+      // Re-verify request stage and cycle before sending, using the live row.
+      // managerEmail/employeeName etc. are VIRTUAL fields read from these two
+      // associations -- without them the invitation's action token is signed
+      // for approverEmail: null and the manager's Approve click is refused.
       try {
+        const include = [
+          { model: Employee, as: 'employeeRecord' },
+          { model: Employee, as: 'managerRecord' }
+        ];
         let request = null;
-        if (job.module === 'cr') request = await ChangeRequest.findByPk(job.requestId);
-        else if (job.module === 'prespend') request = await PreSpendRequest.findByPk(job.requestId);
-        else if (job.module === 'travel') request = await TravelRequest.findByPk(job.requestId);
+        if (job.module === 'cr') request = await ChangeRequest.findByPk(job.requestId, { include });
+        else if (job.module === 'prespend') request = await PreSpendRequest.findByPk(job.requestId, { include });
+        else if (job.module === 'travel') request = await TravelRequest.findByPk(job.requestId, { include });
 
         let isEligible = Boolean(request);
         if (request && (job.jobType === 'manager_invitation' || job.jobType === 'manager_reminder')) {

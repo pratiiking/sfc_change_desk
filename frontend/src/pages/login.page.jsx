@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { login, MICROSOFT_LOGIN_URL, fetchMe, saveSession, exchangeSsoCode, fetchAuthConfig } from '../lib/auth.lib';
+import { login, MICROSOFT_LOGIN_URL, fetchMe, saveSession, exchangeSsoCode } from '../lib/auth.lib';
 import { useTheme } from '../context/ThemeContext';
 
 export default function LoginPage({ onLogin, onLoginSuccess }) {
@@ -7,20 +7,7 @@ export default function LoginPage({ onLogin, onLoginSuccess }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  // null until loaded; email sign-in is only offered when the backend allows it (a password is configured).
-  const [authConfig, setAuthConfig] = useState(null);
   const { theme } = useTheme();
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchAuthConfig().then((cfg) => {
-      if (!cancelled) setAuthConfig(cfg);
-    });
-    return () => { cancelled = true; };
-  }, []);
-
-  const showEmailLogin = Boolean(authConfig?.emailLoginEnabled);
-  const showMicrosoftLogin = authConfig ? authConfig.microsoftLoginEnabled !== false : true;
   const logoSrc = theme === 'dark' ? '/images/white-stfox-logo.png' : '/images/black-stfox-logo.png';
   const faviconSrc = theme === 'dark' ? '/images/white-favicon.png' : '/images/black-favicon.png';
 
@@ -98,23 +85,7 @@ export default function LoginPage({ onLogin, onLoginSuccess }) {
           />
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            className="w-full rounded-[var(--radius-md)] border border-destructive/45 bg-destructive/12 px-[0.85rem] py-[0.6rem] text-left text-[0.8rem] font-semibold text-destructive"
-          >
-            {error}
-          </div>
-        )}
-
-        {authConfig && !showMicrosoftLogin && !showEmailLogin && (
-          <div role="status" className="w-full text-center text-[0.85rem] text-muted-foreground">
-            Sign-in is not configured on this server. Please contact your administrator.
-          </div>
-        )}
-
         {/* Continue with Microsoft OAuth Button */}
-        {showMicrosoftLogin && (
         <button
           type="button"
           onClick={handleMicrosoftSignIn}
@@ -132,10 +103,8 @@ export default function LoginPage({ onLogin, onLoginSuccess }) {
           </div>
           <span>Sign in with Microsoft</span>
         </button>
-        )}
 
         {/* Divider Line */}
-        {showMicrosoftLogin && showEmailLogin && (
         <div className="my-[0.15rem] flex w-full items-center gap-4">
           <div className="h-px flex-1 bg-border" />
           <span className="text-[0.725rem] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
@@ -143,11 +112,18 @@ export default function LoginPage({ onLogin, onLoginSuccess }) {
           </span>
           <div className="h-px flex-1 bg-border" />
         </div>
-        )}
 
-        {/* Email Sign-in Form (hidden unless the backend has email sign-in configured) */}
-        {showEmailLogin && (
+        {/* Email Sign-in Form (Development Email-Only) */}
         <form onSubmit={handleLogin} className="flex w-full flex-col gap-[0.85rem]">
+          {error && (
+            <div
+              role="alert"
+              className="w-full rounded-[var(--radius-md)] border border-destructive/45 bg-destructive/12 px-[0.85rem] py-[0.6rem] text-left text-[0.8rem] font-semibold text-destructive"
+            >
+              {error}
+            </div>
+          )}
+
           <input
             id="login-email"
             name="email"
@@ -182,7 +158,6 @@ export default function LoginPage({ onLogin, onLoginSuccess }) {
             {isLoading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
-        )}
 
       </div>
     </div>

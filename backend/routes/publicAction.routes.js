@@ -223,8 +223,23 @@ router.post('/change-request-action', async (req, res) => {
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
-    const { crId, preSpendId, travelId, approverEmail, stage: tokenStage, approvalCycle: tokenCycle } = decoded;
+    const { crId, preSpendId, travelId, stage: tokenStage, approvalCycle: tokenCycle } = decoded;
+    let { approverEmail } = decoded;
     const targetModule = modBody || (preSpendId ? 'prespend' : travelId ? 'travel' : 'cr');
+
+    // Stage 1 invitations sent before the queue worker loaded the manager
+    // record were signed with approverEmail: null. Those links only ever went
+    // to the request's reporting manager, so attribute them to that manager
+    // (the approval-cycle check below still rejects links from an old cycle).
+    if (!approverEmail && tokenStage === APPROVAL_STAGE.MANAGER_REVIEW) {
+      const include = [{ model: Employee, as: 'managerRecord' }];
+      const target = targetModule === 'prespend' || preSpendId
+        ? await PreSpendRequest.findByPk(preSpendId || crId, { include })
+        : targetModule === 'travel' || travelId
+          ? await TravelRequest.findByPk(travelId || crId, { include })
+          : await ChangeRequest.findByPk(crId, { include });
+      approverEmail = target?.managerEmail || null;
+    }
 
     // Resolve approver's actor identity from email
     let actor = { email: approverEmail, displayName: 'Approver' };

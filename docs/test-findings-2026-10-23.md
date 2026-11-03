@@ -28,7 +28,7 @@ All test records have titles, item descriptions or purposes starting with `[AUTO
 
 ### 2. One shared, hardcoded login password for every account (FIXED)
 - **Decision:** first "Microsoft SSO in production, email sign-in in development only". Changed on October 26, 2026: email sign-in stays available in production too.
-- **Fix:** the password moved from the code to `EMAIL_LOGIN_PASSWORD` in `backend/.env`. Email sign-in works in every environment when that value is set, and is refused when it is empty. The login rate limit is back on (20 attempts per 15 minutes per IP). A new `GET /api/auth/config` endpoint lets the login page hide the email form when it is off.
+- **Fix:** the password moved from the code to `EMAIL_LOGIN_PASSWORD` in `backend/.env`. Email sign-in works in every environment when that value is set, and is refused when it is empty. The login rate limit is back on (20 attempts per 15 minutes per IP). A `GET /api/auth/config` endpoint reports which sign-in methods are on. On November 3, 2026 the login page was restored to always show the email + password form next to the Microsoft button, as it did before; it no longer reads that endpoint.
 - **Verified:** in development, the right password returns 200, a wrong one 401, and the 21st attempt 429. After the October 26 change, a production-mode server with the password set returns 200 for the right password and 401 for a wrong one; with the password empty it returns 403. The frontend build passes.
 - **Still to do outside the code:** the old password is in git history, so treat it as known. The production server's `.env` needs `EMAIL_LOGIN_PASSWORD` set, or email sign-in is off there.
 - [auth.controller.js:15](../backend/controllers/auth.controller.js#L15) checks every email login against one constant in the source code.
@@ -95,6 +95,11 @@ All test records have titles, item descriptions or purposes starting with `[AUTO
 
 ### 13. Short-notice Travel email goes to someone who can't act on it
 - The "URGENT (Board Approval Required)" email is also sent to the Travel Desk Admin, who is refused (403) when they try to approve.
+
+### 14. Stage 1 email links refused with "awaiting approval from the assigned reporting manager" (FIXED, November 3, 2026)
+- **Cause:** the queue worker loaded the request without its employee and manager records, so the virtual `managerEmail` was empty and every Stage 1 invitation (Change Request, Pre-Spend, Travel) was signed with `approverEmail: null`. The email reached the right manager, but clicking Approve or Reject could not identify them.
+- **Fix:** [notificationQueue.service.js](../backend/services/notificationQueue.service.js) now loads both records. For links already sent, [publicAction.routes.js](../backend/routes/publicAction.routes.js) treats a Stage 1 link with no approver email as coming from the request's current reporting manager; the approval-cycle check still applies, and Stage 2 links get no such fallback.
+- **Verified:** invitations for all 3 modules now carry the manager's email; an old-style link approved `CR-0100` as Neel, with the audit log showing `SFC-0015`; a Stage 2 link with no approver email is still refused. 7 of 7 checks passed.
 
 ## Low
 
