@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import nodemailer from 'nodemailer';
 import jwt from 'jsonwebtoken';
 import { ROLE } from '../config/constants.js';
+import { publicAppUrl } from '../config/env.js';
 import { UserS8 } from '../models/UserS8.js';
 
 const env = process.env;
@@ -39,7 +40,8 @@ const fetchSuperAdminEmails = async () => {
   }
 };
 
-const appUrl = () => (env.APP_BASE_URL || 'http://localhost:5174').replace(/\/+$/, '');
+// Base for every link in emails (approve/reject/implement, "View in ChangeDesk", logo).
+const appUrl = publicAppUrl;
 
 const LOGO_CID = 'changedesk-logo';
 const LOGO_FILE = path.resolve(
