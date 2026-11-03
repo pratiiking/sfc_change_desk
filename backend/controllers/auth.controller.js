@@ -89,7 +89,7 @@ export const startMicrosoftLogin = asyncHandler(async (req, res) => {
 // GET /api/auth/microsoft/callback?code=...&state=... -> Redirects back to Frontend with JWT session
 export const handleMicrosoftCallback = asyncHandler(async (req, res) => {
   const { code, state, error, error_description } = req.query;
-  const frontendUrl = process.env.FRONTEND_URL ? process.env.FRONTEND_URL.trim().replace(/\/+$/, '') : publicAppUrl();
+  const frontendUrl = publicAppUrl();
 
   // Single-use: clear the state cookie regardless of outcome.
   setStateCookie(res, '', 0);

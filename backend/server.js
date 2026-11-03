@@ -1,4 +1,4 @@
-import './config/env.js';
+import { publicAppUrl, publicAppUrlSource } from './config/env.js';
 import express from 'express';
 import cors from 'cors';
 import dashboardRoutes from './routes/dashboard.routes.js';
@@ -88,7 +88,20 @@ const start = async () => {
   }
 
   await verifyMailTransport();
-  startNotificationWorker(15000);
+  console.log(`[config] Email action links and SSO redirects use ${publicAppUrl()} (source: ${publicAppUrlSource()})`);
+
+  // notification_jobs is shared by every backend pointed at this database, and
+  // whichever worker claims a job first sends it. A worker whose public URL is
+  // localhost would email users links they can't open, so it only runs where
+  // links are public -- or when explicitly forced with NOTIFICATION_WORKER_ENABLED.
+  const workerFlag = String(process.env.NOTIFICATION_WORKER_ENABLED || '').toLowerCase();
+  const linksArePublic = !/\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(publicAppUrl());
+  const runWorker = workerFlag === 'true' || (workerFlag !== 'false' && linksArePublic);
+  if (runWorker) {
+    startNotificationWorker(15000);
+  } else {
+    console.log(`[NotificationWorker] Not started on this server (links would point to ${publicAppUrl()}). Queued emails are left for the server at the public URL. Set NOTIFICATION_WORKER_ENABLED=true to force it.`);
+  }
 
   app.listen(PORT, () => {
     console.log(`[ChangeDesk Backend] Server running at http://localhost:${PORT} (env: ${NODE_ENV})`);
