@@ -16,7 +16,9 @@ import {
   PRE_SPEND_CATEGORIES,
   SAMPLE_BUDGET_LINES,
   COMMERCIAL_REASONS,
-  EXCEPTION_OPTIONS
+  EXCEPTION_OPTIONS,
+  MULTI_SELECT_SUBCATEGORY_CATEGORIES,
+  EXPECTED_BUSINESS_CATEGORIES
 } from '../lib/preSpend.config.js';
 import { FormLabel } from '../components/ui/primitives.component';
 import FormStepper from '../components/ui/FormStepper.component';
@@ -53,6 +55,10 @@ export default function PreSpendPage({ onNavigate, user, initialCostCentre = '',
   const [step, setStep] = useState(1);
   const [category, setCategory] = useState('');
   const [subcategory, setSubcategory] = useState('');
+  // Marketing & Event allows several sub categories on one request.
+  const [subcategories, setSubcategories] = useState([]);
+  // Optional amount per selected item for a multi-item request: { 'Sponsorship': '20000' }
+  const [breakdown, setBreakdown] = useState({});
 
   const [currentSessionUser, setCurrentSessionUser] = useState(() => user || JSON.parse(localStorage.getItem('sfc_user') || '{}'));
   const activeSessionUser = currentSessionUser || user || JSON.parse(localStorage.getItem('sfc_user') || '{}');
@@ -115,6 +121,7 @@ export default function PreSpendPage({ onNavigate, user, initialCostCentre = '',
     location: '',
     neededBy: '',
     justification: '',
+    expectedBusiness: '',
     urgent: false
   });
   const [vendors, setVendors] = useState([emptyVendor(), emptyVendor(), emptyVendor()]);
@@ -139,7 +146,7 @@ export default function PreSpendPage({ onNavigate, user, initialCostCentre = '',
     }
     const fetchPastVendor = async () => {
       try {
-        const res = await apiFetch(`/pre-spend/past-vendor?subcategory=${encodeURIComponent(subcategory)}&category=${encodeURIComponent(category)}`);
+        const res = await apiFetch(`/pre-spend/past-vendor?subcategory=${encodeURIComponent(subcategory.split(',')[0].trim())}&category=${encodeURIComponent(category)}`);
         if (res.ok) {
           const body = await res.json();
           if (body.data && body.data.vendorName) {
@@ -229,6 +236,11 @@ export default function PreSpendPage({ onNavigate, user, initialCostCentre = '',
       const payload = {
         category,
         subcategory,
+        subcategories: subcategories.length > 0 ? subcategories : (subcategory ? [subcategory] : []),
+        expectedBusinessNextQuarter: details.expectedBusiness,
+        subcategoryBreakdown: subcategories.length > 1
+          ? subcategories.map(name => ({ name, amount: Number(breakdown[name]) || 0 })).filter(r => r.amount > 0)
+          : [],
         employeeName: requesterDetails.employeeName || '',
         employeeEmail: requesterDetails.employeeEmail || '',
         employeeId: requesterDetails.employeeId || '',
@@ -304,11 +316,14 @@ export default function PreSpendPage({ onNavigate, user, initialCostCentre = '',
                 setStep(1);
                 setCategory('');
                 setSubcategory('');
+                setSubcategories([]);
+                setBreakdown({});
                 setDetails({
                   buying: '',
                   location: '',
                   neededBy: '',
                   justification: '',
+                  expectedBusiness: '',
                   urgent: false
                 });
                 setVendors([emptyVendor(), emptyVendor(), emptyVendor()]);
@@ -366,6 +381,7 @@ export default function PreSpendPage({ onNavigate, user, initialCostCentre = '',
                     onClick={() => {
                       setCategory(item.name);
                       setSubcategory('');
+                      setSubcategories([]);
                     }}
                     onMouseEnter={() => setHoveredCat(item.name)}
                     onMouseLeave={() => setHoveredCat(null)}
@@ -390,17 +406,32 @@ export default function PreSpendPage({ onNavigate, user, initialCostCentre = '',
           {selectedCategory && (
             <div className="border-t border-border pt-5">
               <h3 className="mt-0 mr-0 mb-3 ml-0 text-base font-semibold text-foreground">
-                2. Select Subcategory for {selectedCategory.name}
+                2. Select {MULTI_SELECT_SUBCATEGORY_CATEGORIES.includes(selectedCategory.name) ? 'Subcategories' : 'Subcategory'} for {selectedCategory.name}
               </h3>
+              {MULTI_SELECT_SUBCATEGORY_CATEGORIES.includes(selectedCategory.name) && (
+                <p className="mt-0 mb-3 text-[0.8rem] text-muted-foreground">
+                  One event can include several items, for example Sponsorship, Print, Gifts and Travel. Select every one that applies.
+                </p>
+              )}
               <div className="grid gap-[0.6rem] [grid-template-columns:repeat(auto-fit,minmax(180px,1fr))]">
                 {selectedCategory.subcategories.map(sub => {
-                  const selected = subcategory === sub;
+                  const isMulti = MULTI_SELECT_SUBCATEGORY_CATEGORIES.includes(selectedCategory.name);
+                  const selected = isMulti ? subcategories.includes(sub) : subcategory === sub;
                   const isHovered = hoveredSubcat === sub;
                   return (
                     <button
                       key={sub}
                       type="button"
-                      onClick={() => setSubcategory(sub)}
+                      onClick={() => {
+                        if (isMulti) {
+                          const next = subcategories.includes(sub) ? subcategories.filter(x => x !== sub) : [...subcategories, sub];
+                          setSubcategories(next);
+                          setSubcategory(next.join(', '));
+                        } else {
+                          setSubcategories([sub]);
+                          setSubcategory(sub);
+                        }
+                      }}
                       onMouseEnter={() => setHoveredSubcat(sub)}
                       onMouseLeave={() => setHoveredSubcat(null)}
                       className={`cursor-pointer rounded-[8px] bg-transparent px-[0.85rem] py-[0.65rem] text-left text-[0.825rem] text-foreground transition-[transform,border-color,box-shadow] duration-[180ms] ${
@@ -582,6 +613,45 @@ export default function PreSpendPage({ onNavigate, user, initialCostCentre = '',
                 className={ACTIVE_FIELD_CLASS}
               />
             </div>
+
+            {EXPECTED_BUSINESS_CATEGORIES.includes(category) && (
+              <div className="col-span-full">
+                <FormLabel required htmlFor={id('expectedBusiness')}>Expected Business in the Next Quarter</FormLabel>
+                <textarea
+                  id={id('expectedBusiness')}
+                  rows={2}
+                  required
+                  value={details.expectedBusiness}
+                  onChange={e => changeDetails('expectedBusiness', e.target.value)}
+                  placeholder="Expected leads, pipeline or revenue this spend is meant to support in the next quarter"
+                  className={`${ACTIVE_FIELD_CLASS} resize-y`}
+                />
+              </div>
+            )}
+
+            {subcategories.length > 1 && (
+              <div className="col-span-full">
+                <FormLabel>Amount per item (optional)</FormLabel>
+                <p className="mt-0 mb-2 text-[0.75rem] text-muted-foreground">
+                  This is one request with one approval. Add an amount for each item so approvers can see the breakdown.
+                </p>
+                <div className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(220px,1fr))]">
+                  {subcategories.map(name => (
+                    <label key={name} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-input px-3 py-2 text-[0.825rem] text-foreground">
+                      <span>{name}</span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={breakdown[name] || ''}
+                        onChange={e => setBreakdown(old => ({ ...old, [name]: e.target.value }))}
+                        placeholder="0"
+                        className="w-28 rounded-md border border-border bg-card px-2 py-1 text-right text-[0.825rem] outline-none"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="col-span-full">
               <FormLabel required htmlFor={id('justification')}>Business Justification</FormLabel>

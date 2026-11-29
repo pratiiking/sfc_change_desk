@@ -20,19 +20,33 @@ export const ROLE = Object.freeze({
   CHANGE_MANAGER: '77b8ffd1-61cb-4b95-9269-6dcac2f7781a',
   REQUESTER: '0af92e2d-5a2f-4568-8c65-505bec4535f2',
   CHANGE_IMPLEMENTER: 'e4039e02-9139-4e9e-8e9d-28ae2338116d',
-  BOARD: '3417e445-d172-4c97-ab04-e10b8b87b3ce'
+  BOARD: '3417e445-d172-4c97-ab04-e10b8b87b3ce',
+  // Approval-matrix roles (migration 050). Approver roles decide a step in an
+  // approval chain; Finance and Travel Manager are notification recipients.
+  TRAVEL_APPROVER: 'be6bf70c-f0d3-43b0-b6bb-f27490a18cf6',
+  COST_APPROVER: '0059ec96-44fc-4c67-9345-df210d7be388',
+  IT_ADMIN: '86a17617-45c0-4091-8d36-d58ab50e97ea',
+  SOC_MANAGER: '07deeabb-d44d-486a-ba59-c2f3b3d6b359',
+  IT_SECURITY_APPROVER: 'f2da78c3-7d82-41ee-a819-401d4dc5b3e9',
+  FINANCE: 'cd26d5b1-711e-4fd0-a476-3030460df68c'
 });
 
 export const ROLE_ID_TO_NAME = {
   [ROLE.SUPER_ADMIN]: 'Super Admin',
   [ROLE.CHANGE_ADMIN]: 'Change Desk Admin',
   [ROLE.PRESPEND_ADMIN]: 'Pre-Spend Admin',
-  [ROLE.TRAVEL_ADMIN]: 'Travel Desk Admin',
+  [ROLE.TRAVEL_ADMIN]: 'Travel Desk Manager',
   [ROLE.ADMIN_LEGACY]: 'Admin',
   [ROLE.CHANGE_MANAGER]: 'Change Manager',
   [ROLE.REQUESTER]: 'Requester',
   [ROLE.CHANGE_IMPLEMENTER]: 'Change Implementer',
-  [ROLE.BOARD]: 'Board Member'
+  [ROLE.BOARD]: 'Board Member',
+  [ROLE.TRAVEL_APPROVER]: 'Travel Desk Admin',
+  [ROLE.COST_APPROVER]: 'Cost Approver',
+  [ROLE.IT_ADMIN]: 'IT Admin',
+  [ROLE.SOC_MANAGER]: 'SOC Manager',
+  [ROLE.IT_SECURITY_APPROVER]: 'IT Security Approver',
+  [ROLE.FINANCE]: 'Finance'
 };
 
 export const APP_ROLE_MAP = {
@@ -44,7 +58,13 @@ export const APP_ROLE_MAP = {
   [ROLE.CHANGE_MANAGER]: 'CHANGE_MANAGER',
   [ROLE.REQUESTER]: 'REQUESTER',
   [ROLE.CHANGE_IMPLEMENTER]: 'CHANGE_IMPLEMENTER',
-  [ROLE.BOARD]: 'BOARD'
+  [ROLE.BOARD]: 'BOARD',
+  [ROLE.TRAVEL_APPROVER]: 'TRAVEL_APPROVER',
+  [ROLE.COST_APPROVER]: 'COST_APPROVER',
+  [ROLE.IT_ADMIN]: 'IT_ADMIN',
+  [ROLE.SOC_MANAGER]: 'SOC_MANAGER',
+  [ROLE.IT_SECURITY_APPROVER]: 'IT_SECURITY_APPROVER',
+  [ROLE.FINANCE]: 'FINANCE'
 };
 
 export const ROLE_LOOKUP_MAP = {
@@ -53,8 +73,8 @@ export const ROLE_LOOKUP_MAP = {
   'change admin': { roleId: ROLE.CHANGE_ADMIN, roleName: 'Change Desk Admin' },
   'pre-spend admin': { roleId: ROLE.PRESPEND_ADMIN, roleName: 'Pre-Spend Admin' },
   'prespend admin': { roleId: ROLE.PRESPEND_ADMIN, roleName: 'Pre-Spend Admin' },
-  'travel desk admin': { roleId: ROLE.TRAVEL_ADMIN, roleName: 'Travel Desk Admin' },
-  'travel admin': { roleId: ROLE.TRAVEL_ADMIN, roleName: 'Travel Desk Admin' },
+  'travel desk manager': { roleId: ROLE.TRAVEL_ADMIN, roleName: 'Travel Desk Manager' },
+  'travel manager': { roleId: ROLE.TRAVEL_ADMIN, roleName: 'Travel Desk Manager' },
   'admin': { roleId: ROLE.ADMIN_LEGACY, roleName: 'Admin' },
   'change manager': { roleId: ROLE.CHANGE_MANAGER, roleName: 'Change Manager' },
   'requester': { roleId: ROLE.REQUESTER, roleName: 'Requester' },
@@ -66,7 +86,7 @@ export const ROLE_LOOKUP_MAP = {
   'role-1': { roleId: ROLE.SUPER_ADMIN, roleName: 'Super Admin' },
   'role-2-change': { roleId: ROLE.CHANGE_ADMIN, roleName: 'Change Desk Admin' },
   'role-2-prespend': { roleId: ROLE.PRESPEND_ADMIN, roleName: 'Pre-Spend Admin' },
-  'role-2-travel': { roleId: ROLE.TRAVEL_ADMIN, roleName: 'Travel Desk Admin' },
+  'role-2-travel': { roleId: ROLE.TRAVEL_ADMIN, roleName: 'Travel Desk Manager' },
   'role-2': { roleId: ROLE.ADMIN_LEGACY, roleName: 'Admin' },
   'role-3': { roleId: ROLE.CHANGE_MANAGER, roleName: 'Change Manager' },
   'role-4': { roleId: ROLE.REQUESTER, roleName: 'Requester' },
@@ -76,12 +96,26 @@ export const ROLE_LOOKUP_MAP = {
   [ROLE.SUPER_ADMIN]: { roleId: ROLE.SUPER_ADMIN, roleName: 'Super Admin' },
   [ROLE.CHANGE_ADMIN]: { roleId: ROLE.CHANGE_ADMIN, roleName: 'Change Desk Admin' },
   [ROLE.PRESPEND_ADMIN]: { roleId: ROLE.PRESPEND_ADMIN, roleName: 'Pre-Spend Admin' },
-  [ROLE.TRAVEL_ADMIN]: { roleId: ROLE.TRAVEL_ADMIN, roleName: 'Travel Desk Admin' },
+  [ROLE.TRAVEL_ADMIN]: { roleId: ROLE.TRAVEL_ADMIN, roleName: 'Travel Desk Manager' },
   [ROLE.ADMIN_LEGACY]: { roleId: ROLE.ADMIN_LEGACY, roleName: 'Admin' },
   [ROLE.CHANGE_MANAGER]: { roleId: ROLE.CHANGE_MANAGER, roleName: 'Change Manager' },
   [ROLE.REQUESTER]: { roleId: ROLE.REQUESTER, roleName: 'Requester' },
   [ROLE.CHANGE_IMPLEMENTER]: { roleId: ROLE.CHANGE_IMPLEMENTER, roleName: 'Change Implementer' },
-  [ROLE.BOARD]: { roleId: ROLE.BOARD, roleName: 'Board Member' }
+  [ROLE.BOARD]: { roleId: ROLE.BOARD, roleName: 'Board Member' },
+  'travel desk admin': { roleId: ROLE.TRAVEL_APPROVER, roleName: 'Travel Desk Admin' },
+  'travel admin': { roleId: ROLE.TRAVEL_APPROVER, roleName: 'Travel Desk Admin' },
+  'travel approver': { roleId: ROLE.TRAVEL_APPROVER, roleName: 'Travel Desk Admin' },
+  'cost approver': { roleId: ROLE.COST_APPROVER, roleName: 'Cost Approver' },
+  'it admin': { roleId: ROLE.IT_ADMIN, roleName: 'IT Admin' },
+  'soc manager': { roleId: ROLE.SOC_MANAGER, roleName: 'SOC Manager' },
+  'it security approver': { roleId: ROLE.IT_SECURITY_APPROVER, roleName: 'IT Security Approver' },
+  'finance': { roleId: ROLE.FINANCE, roleName: 'Finance' },
+  [ROLE.TRAVEL_APPROVER]: { roleId: ROLE.TRAVEL_APPROVER, roleName: 'Travel Desk Admin' },
+  [ROLE.COST_APPROVER]: { roleId: ROLE.COST_APPROVER, roleName: 'Cost Approver' },
+  [ROLE.IT_ADMIN]: { roleId: ROLE.IT_ADMIN, roleName: 'IT Admin' },
+  [ROLE.SOC_MANAGER]: { roleId: ROLE.SOC_MANAGER, roleName: 'SOC Manager' },
+  [ROLE.IT_SECURITY_APPROVER]: { roleId: ROLE.IT_SECURITY_APPROVER, roleName: 'IT Security Approver' },
+  [ROLE.FINANCE]: { roleId: ROLE.FINANCE, roleName: 'Finance' }
 };
 
 export const normalizeRole = (roleInput) => {

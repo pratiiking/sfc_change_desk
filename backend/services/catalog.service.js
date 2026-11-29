@@ -2,16 +2,14 @@ import { CatalogCategory, CatalogSubcategory, CatalogSubcategoryField } from '..
 import { addAuditLog } from './auditLog.service.js';
 
 const SUBCATEGORY_ORDER_MAP = {
-  // 1. Server & Infra
-  'subcat-srv-lc': 1,
-  'subcat-srv-patch': 2,
-  'subcat-srv-oth': 3,
-
-  // 2. Network & Connectivity
+  // 1. Network, Server & IT (network sub categories, then the server ones merged in from Server & Infra)
   'subcat-net-fw': 1,
   'subcat-net-proxy': 2,
   'subcat-net-vpn': 3,
   'subcat-net-oth': 4,
+  'subcat-srv-lc': 5,
+  'subcat-srv-patch': 6,
+  'subcat-srv-oth': 7,
 
   // 3. Access & Security
   'subcat-acc-app': 1,
@@ -37,11 +35,10 @@ const SUBCATEGORY_ORDER_MAP = {
 
 const CATEGORY_ORDER_MAP = {
   'cat-asset': 1, // IT Asset
-  'cat-o365': 2,  // Office 365 & Collaboration
+  'cat-o365': 2,  // O365
   'cat-acc': 3,   // Access & Security
-  'cat-net': 4,   // Network & Connectivity
-  'cat-sec': 5,   // Security Tools & Policies
-  'cat-srv': 6    // Server & Infra
+  'cat-net': 4,   // Network, Server & IT (Server & Infra was merged into it)
+  'cat-sec': 5    // Security Tools & Policies
 };
 
 export const getCatalogCategoriesService = async () => {

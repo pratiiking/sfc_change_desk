@@ -28,7 +28,7 @@ function MyWorklistPage({ onNavigate, searchQuery = '', user, isOrgWorklist = fa
   const isChangeAdmin = Boolean(user?.isChangeAdmin || roleId === ROLE.CHANGE_ADMIN || roleId === ROLE.ADMIN_LEGACY || rawRoleIds.includes(ROLE.CHANGE_ADMIN) || rawRoleIds.includes(ROLE.ADMIN_LEGACY) || userRolesList.some(r => r.includes('change desk admin') || r.includes('change admin')));
   const isChangeManager = Boolean(user?.isChangeManager || roleId === ROLE.CHANGE_MANAGER || rawRoleIds.includes(ROLE.CHANGE_MANAGER) || roleName.includes('manager') || userRolesList.some(r => r.includes('manager')) || (Array.isArray(user?.cmCategories) && user.cmCategories.length > 0));
   const isImplementer = Boolean(user?.isChangeImplementer || roleId === ROLE.CHANGE_IMPLEMENTER || rawRoleIds.includes(ROLE.CHANGE_IMPLEMENTER) || roleName.includes('implementer') || userRolesList.some(r => r.includes('implementer')) || (Array.isArray(user?.ciCategories) && user.ciCategories.length > 0));
-  const isApprover = isSuperAdmin || isBoardUser || isChangeAdmin || isTravelAdmin || isPreSpendAdmin || isChangeManager || isImplementer;
+  const isApprover = isSuperAdmin || isBoardUser || isChangeAdmin || isTravelAdmin || isPreSpendAdmin || isChangeManager || isImplementer || getAllowedWorklistModules(user).length > 0;
   const isRequester = !isApprover;
 
   // Determine allowed modules cumulatively from shared permission helper
@@ -232,10 +232,10 @@ function MyWorklistPage({ onNavigate, searchQuery = '', user, isOrgWorklist = fa
       });
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
-        const decision = action === 'approve' ? 'Approved' : action === 'reject' ? 'Rejected' : action === 'implement' ? 'Implemented' : 'Draft';
+        const decision = action === 'approve' ? 'Approved' : action === 'reject' ? 'Rejected' : action === 'implement' ? 'Implemented' : action === 'book' ? 'Booked' : 'Draft';
         // Trust the server's resulting status: a Stage 1 (manager) approval
         // leaves the request Pending at Stage 2, not Approved.
-        const newStatus = data?.data?.status || (action === 'approve' ? 'Approved' : action === 'reject' ? 'Rejected' : action === 'implement' ? 'Implemented' : 'Pending');
+        const newStatus = data?.data?.status || (action === 'approve' ? 'Approved' : action === 'reject' ? 'Rejected' : action === 'implement' ? 'Implemented' : action === 'book' ? 'Booked' : 'Pending');
         const newApprovalStage = data?.data?.approvalStage;
         const isFinalDecision = !['pending', 'pending approval'].includes(String(newStatus).toLowerCase());
         const closedDate = (action === 'implement' || action === 'reject') ? new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
@@ -523,15 +523,17 @@ function MyWorklistPage({ onNavigate, searchQuery = '', user, isOrgWorklist = fa
                     ? 'Approved'
                     : isItemRejected
                     ? 'Rejected'
+                    : status === 'booked'
+                    ? 'Booked'
                     : item.status === 'In Progress'
                     ? 'In Progress'
                     : isShortNoticeFlight
                     ? 'Awaiting Board Approval'
                     : 'Pending';
 
-                  const statusColor = statusBadgeLabel === 'Implemented' ? '#059669' : statusBadgeLabel === 'Approved' ? '#7C3AED' : statusBadgeLabel === 'Rejected' ? '#DC2626' : isShortNoticeFlight ? '#DC2626' : '#D97706';
-                  const statusBg = statusBadgeLabel === 'Implemented' ? '#ECFDF5' : statusBadgeLabel === 'Approved' ? '#F5F3FF' : statusBadgeLabel === 'Rejected' ? '#FEF2F2' : isShortNoticeFlight ? '#FEF2F2' : '#FEF3C7';
-                  const statusDot = statusBadgeLabel === 'Implemented' ? '#10B981' : statusBadgeLabel === 'Approved' ? '#8B5CF6' : statusBadgeLabel === 'Rejected' ? '#EF4444' : isShortNoticeFlight ? '#EF4444' : '#F59E0B';
+                  const statusColor = statusBadgeLabel === 'Implemented' ? '#059669' : (statusBadgeLabel === 'Approved' || statusBadgeLabel === 'Booked') ? '#7C3AED' : statusBadgeLabel === 'Rejected' ? '#DC2626' : isShortNoticeFlight ? '#DC2626' : '#D97706';
+                  const statusBg = statusBadgeLabel === 'Implemented' ? '#ECFDF5' : (statusBadgeLabel === 'Approved' || statusBadgeLabel === 'Booked') ? '#F5F3FF' : statusBadgeLabel === 'Rejected' ? '#FEF2F2' : isShortNoticeFlight ? '#FEF2F2' : '#FEF3C7';
+                  const statusDot = statusBadgeLabel === 'Implemented' ? '#10B981' : (statusBadgeLabel === 'Approved' || statusBadgeLabel === 'Booked') ? '#8B5CF6' : statusBadgeLabel === 'Rejected' ? '#EF4444' : isShortNoticeFlight ? '#EF4444' : '#F59E0B';
 
                   const requestedOnDate = item.raisedDate || (item.submittedAt ? new Date(item.submittedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : (item.createdAt ? new Date(item.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'));
 
@@ -542,6 +544,11 @@ function MyWorklistPage({ onNavigate, searchQuery = '', user, isOrgWorklist = fa
                       </td>
                       <td className="min-w-[280px] px-[1.1rem] py-4 font-medium text-foreground">
                         <span className="block leading-[1.4] text-foreground">{item.title}</span>
+                        {item.currentApprover && (status === 'pending' || status === 'pending approval') && (
+                          <span className="mt-1 block text-[0.75rem] text-muted-foreground">
+                            Waiting for {item.currentApprover} (step {(item.approvalStep || 0) + 1} of {item.approvalChain?.steps?.length || 1})
+                          </span>
+                        )}
                       </td>
                       <td className="min-w-[180px] px-[1.1rem] py-4 text-muted-foreground">
                         <div className="font-semibold text-foreground">{item.category}</div>
@@ -613,7 +620,7 @@ function MyWorklistPage({ onNavigate, searchQuery = '', user, isOrgWorklist = fa
                             View
                           </button>
 
-                          {!isRequester && !isSelfRequest && item.canAct === true && (status === 'pending' || status === 'pending approval') && item.myDecision !== 'Approved' && item.myDecision !== 'Rejected' && (activeModule !== 'change_request' || (isChangeManager || isChangeAdmin || isSuperAdmin)) ? (
+                          {!isRequester && !isSelfRequest && item.canAct === true && (status === 'pending' || status === 'pending approval') && item.myDecision !== 'Approved' && item.myDecision !== 'Rejected' && (activeModule !== 'change_request' || (isChangeManager || isChangeAdmin || isSuperAdmin || Boolean(item.approvalChain))) ? (
                             <>
                               <button
                                 type="button"
@@ -813,6 +820,7 @@ function MyWorklistPage({ onNavigate, searchQuery = '', user, isOrgWorklist = fa
           onClose={() => setSelectedCr(null)}
           onApprove={(id, action, comment) => handleAction(id, 'approve', comment)}
           onReject={(id, action, reason) => handleAction(id, 'reject', reason)}
+          onBook={(id, action, note) => handleAction(id, 'book', note)}
         />
       )}
 

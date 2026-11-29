@@ -21,11 +21,16 @@ const hoursAgo = (n) => new Date(NOW - n * 3_600_000);
 // ---------- roles ------------------------------------------
 export const roles = [
   { id: ROLE.SUPER_ADMIN, name: 'Super Admin', rank: 1, description: 'Ultimate system control across all modules, role & permission management, system audit, database & user management.', authority: ['catalog.subcategory.manage', 'dashboard.export', 'dashboard.org.view', 'settings.users.manage', 'settings.users.invite', 'settings.roles.view', 'settings.roles.manage', 'settings.auditLogs.view', 'changeRequest.worklist.view', 'changeRequest.decide', 'preSpend.worklist.view', 'travel.worklist.view', 'preSpend.stage1.decide', 'preSpend.stage2.decide', 'travel.stage1.decide', 'travel.stage2.decide.standard', 'travel.stage2.decide.shortNotice'] },
-  { id: ROLE.BOARD, name: 'Board', rank: 2, description: 'Board member governance, expedited approval authority, and executive oversight.', authority: ['dashboard.export', 'settings.users.manage', 'settings.roles.view', 'preSpend.worklist.view', 'travel.worklist.view', 'preSpend.stage2.decide', 'travel.stage2.decide.standard', 'travel.stage2.decide.shortNotice'] },
-  { id: ROLE.ADMIN_LEGACY, name: 'Admin', rank: 3, description: 'System administration, user onboarding, and system reporting.', authority: ['dashboard.export', 'dashboard.org.view', 'settings.users.manage', 'settings.roles.view', 'changeRequest.worklist.view', 'changeRequest.decide', 'preSpend.worklist.view', 'travel.worklist.view', 'preSpend.stage1.decide', 'preSpend.stage2.decide', 'travel.stage1.decide', 'travel.stage2.decide.standard', 'travel.stage2.decide.shortNotice'] },
+  { id: ROLE.BOARD, name: 'Board', rank: 2, description: 'Board member governance, expedited approval authority, and executive oversight.', authority: ['dashboard.export', 'settings.users.manage', 'settings.roles.view', 'changeRequest.worklist.view', 'preSpend.worklist.view', 'travel.worklist.view', 'preSpend.stage2.decide', 'travel.stage2.decide.standard', 'travel.stage2.decide.shortNotice'] },
   { id: ROLE.CHANGE_ADMIN, name: 'Change Desk Admin', rank: 4, description: 'Change Desk system administration, category oversight, and change management workflows.', authority: ['dashboard.export', 'settings.users.manage', 'settings.roles.view', 'changeRequest.worklist.view', 'changeRequest.decide'] },
   { id: ROLE.PRESPEND_ADMIN, name: 'Pre-Spend Admin', rank: 4, description: 'Pre-Spend system administration, budget approvals, and financial spend policies.', authority: ['dashboard.export', 'settings.users.manage', 'settings.roles.view', 'preSpend.worklist.view'] },
-  { id: ROLE.TRAVEL_ADMIN, name: 'Travel Desk Admin', rank: 4, description: 'Travel Desk system administration, booking rules, vendor policies, and travel reports.', authority: ['dashboard.export', 'settings.users.manage', 'settings.roles.view', 'travel.worklist.view', 'travel.stage2.decide.standard'] },
+  { id: ROLE.TRAVEL_ADMIN, name: 'Travel Desk Manager', rank: 4, description: 'Receives approved travel requests and books them. Travel Desk operations.', authority: ['dashboard.export', 'settings.users.manage', 'settings.roles.view', 'travel.worklist.view', 'travel.stage2.decide.standard'] },
+  { id: ROLE.TRAVEL_APPROVER, name: 'Travel Desk Admin', rank: 4, description: 'Approves travel requests that need a second approval, such as flights 7 days or more ahead and premium cabs.', authority: ['dashboard.export', 'settings.users.manage', 'settings.roles.view', 'travel.worklist.view'] },
+  { id: ROLE.COST_APPROVER, name: 'Cost Approver', rank: 5, description: 'Approves Pre-Spend requests and IT Asset cost approvals for the categories assigned to this role.', authority: ['preSpend.worklist.view', 'changeRequest.worklist.view'] },
+  { id: ROLE.IT_ADMIN, name: 'IT Admin', rank: 5, description: 'Approves IT Asset and O365 change requests and is notified of access requests.', authority: ['changeRequest.worklist.view'] },
+  { id: ROLE.SOC_MANAGER, name: 'SOC Manager', rank: 5, description: 'Approves physical access requests for the SOC and Private SOC.', authority: ['changeRequest.worklist.view'] },
+  { id: ROLE.IT_SECURITY_APPROVER, name: 'IT Security Approver', rank: 5, description: 'Approves Application Access and Network, Server and IT change requests.', authority: ['changeRequest.worklist.view'] },
+  { id: ROLE.FINANCE, name: 'Finance', rank: 6, description: 'Notified of approved Marketing and Event spend. View only.', authority: ['preSpend.worklist.view'] },
   { id: ROLE.CHANGE_MANAGER, name: 'Change Manager', rank: 5, description: 'Full lifecycle oversight: review, approve, reject, or request information on change requests.', authority: ['changeRequest.worklist.view'] },
   { id: ROLE.CHANGE_IMPLEMENTER, name: 'Change Implementer', rank: 6, description: 'Implementation oversight: mark approved change requests as implemented within assigned categories.', authority: ['changeRequest.worklist.view'] },
   { id: ROLE.REQUESTER, name: 'Requester', rank: 7, description: 'Standard employee permission to raise change requests, track progress, and update own draft submissions.', authority: [] }
@@ -54,19 +59,18 @@ export const monthlyVolume = [];
  * only filled when empty.
  */
 export const catalogCategories = [
-  { id: 'cat-srv', name: 'Server & Infra', description: 'Server lifecycle, OS patching, and compute infrastructure changes', sortOrder: 1 },
-  { id: 'cat-net', name: 'Network & Connectivity', description: 'Firewall rules, Proxy/URL access, VPN, and network changes', sortOrder: 2 },
+  { id: 'cat-net', name: 'Network, Server & IT', description: 'Firewall rules, proxy/URL access, VPN, server setup and OS patching', sortOrder: 2 },
   { id: 'cat-acc', name: 'Access & Security', description: 'Application access, physical access, and security entitlements', sortOrder: 3 },
   { id: 'cat-asset', name: 'IT Asset', description: 'Laptops, desktops, hardware accessories, software, and licenses', sortOrder: 4 },
-  { id: 'cat-o365', name: 'Office 365 & Collaboration', description: 'Exchange mailboxes, email aliases, and M365 license management', sortOrder: 5 },
+  { id: 'cat-o365', name: 'O365', description: 'Exchange mailboxes, email aliases, and M365 license management', sortOrder: 5 },
   { id: 'cat-sec', name: 'Security Tools & Policies', description: 'Endpoint security agents, policies, and exemption requests', sortOrder: 6 }
 ];
 
 export const catalogSubcategories = [
   // 1. Server & Infra
-  { id: 'subcat-srv-lc', categoryId: 'cat-srv', name: 'Server Lifecycle', sla: '3 business days', risk: 'Medium', workflowId: 'wf-1', status: 'Active' },
-  { id: 'subcat-srv-patch', categoryId: 'cat-srv', name: 'OS / Patching', sla: '5 business days', risk: 'High', workflowId: 'wf-2', status: 'Active' },
-  { id: 'subcat-srv-oth', categoryId: 'cat-srv', name: 'Other Server Changes', sla: '3 business days', risk: 'Medium', workflowId: 'wf-1', status: 'Active' },
+  { id: 'subcat-srv-lc', categoryId: 'cat-net', name: 'Server Lifecycle', sla: '3 business days', risk: 'Medium', workflowId: 'wf-1', status: 'Active' },
+  { id: 'subcat-srv-patch', categoryId: 'cat-net', name: 'OS / Patching', sla: '5 business days', risk: 'High', workflowId: 'wf-2', status: 'Active' },
+  { id: 'subcat-srv-oth', categoryId: 'cat-net', name: 'Other Server Changes', sla: '3 business days', risk: 'Medium', workflowId: 'wf-1', status: 'Active' },
 
   // 2. Network & Connectivity
   { id: 'subcat-net-fw', categoryId: 'cat-net', name: 'Firewall / Port', sla: '2 business days', risk: 'Medium', workflowId: 'wf-1', status: 'Active' },
@@ -164,11 +168,12 @@ export const catalogSubcategoryFields = [
 
   // ── 9. Physical Access ──
   { id: 'f-physacc-act', subcategoryId: 'subcat-acc-phys', fieldKey: 'actionRequired', fieldLabel: 'Action Required', fieldType: 'dropdown', isRequired: true, sortOrder: 0, appliesToActions: null, options: ['Request Physical Access', 'Modify Physical Access', 'Revoke Physical Access', 'Other'] },
-  { id: 'f-physacc-user', subcategoryId: 'subcat-acc-phys', fieldKey: 'userIdentity', fieldLabel: 'User Identity', fieldType: 'text', isRequired: true, sortOrder: 1, appliesToActions: ['Request Physical Access', 'Modify Physical Access', 'Revoke Physical Access'], options: null },
-  { id: 'f-physacc-curacc', subcategoryId: 'subcat-acc-phys', fieldKey: 'currentAccess', fieldLabel: 'Current Access', fieldType: 'text', isRequired: true, sortOrder: 2, appliesToActions: ['Modify Physical Access'], options: null },
-  { id: 'f-physacc-reqacc', subcategoryId: 'subcat-acc-phys', fieldKey: 'requestedAccess', fieldLabel: 'Requested Access', fieldType: 'text', isRequired: true, sortOrder: 3, appliesToActions: ['Request Physical Access', 'Modify Physical Access'], options: null },
-  { id: 'f-physacc-rvkacc', subcategoryId: 'subcat-acc-phys', fieldKey: 'revokeAccess', fieldLabel: 'Revoke Access', fieldType: 'text', isRequired: true, sortOrder: 4, appliesToActions: ['Revoke Physical Access'], options: null },
-  { id: 'f-physacc-reason', subcategoryId: 'subcat-acc-phys', fieldKey: 'purposeReason', fieldLabel: 'Purpose / Reason', fieldType: 'text', isRequired: true, sortOrder: 5, appliesToActions: ['Request Physical Access', 'Modify Physical Access', 'Revoke Physical Access'], options: null },
+  { id: 'f-physacc-area', subcategoryId: 'subcat-acc-phys', fieldKey: 'accessArea', fieldLabel: 'Access Area', fieldType: 'dropdown', isRequired: true, sortOrder: 1, appliesToActions: ['Request Physical Access', 'Modify Physical Access', 'Revoke Physical Access'], options: ['SOC', 'Private SOC', 'Other gates'] },
+  { id: 'f-physacc-user', subcategoryId: 'subcat-acc-phys', fieldKey: 'userIdentity', fieldLabel: 'User Identity', fieldType: 'text', isRequired: true, sortOrder: 2, appliesToActions: ['Request Physical Access', 'Modify Physical Access', 'Revoke Physical Access'], options: null },
+  { id: 'f-physacc-curacc', subcategoryId: 'subcat-acc-phys', fieldKey: 'currentAccess', fieldLabel: 'Current Access', fieldType: 'text', isRequired: true, sortOrder: 3, appliesToActions: ['Modify Physical Access'], options: null },
+  { id: 'f-physacc-reqacc', subcategoryId: 'subcat-acc-phys', fieldKey: 'requestedAccess', fieldLabel: 'Requested Access', fieldType: 'text', isRequired: true, sortOrder: 4, appliesToActions: ['Request Physical Access', 'Modify Physical Access'], options: null },
+  { id: 'f-physacc-rvkacc', subcategoryId: 'subcat-acc-phys', fieldKey: 'revokeAccess', fieldLabel: 'Revoke Access', fieldType: 'text', isRequired: true, sortOrder: 5, appliesToActions: ['Revoke Physical Access'], options: null },
+  { id: 'f-physacc-reason', subcategoryId: 'subcat-acc-phys', fieldKey: 'purposeReason', fieldLabel: 'Purpose / Reason', fieldType: 'text', isRequired: true, sortOrder: 6, appliesToActions: ['Request Physical Access', 'Modify Physical Access', 'Revoke Physical Access'], options: null },
 
   // ── 10. Access Other ──
   { id: 'f-accoth-act', subcategoryId: 'subcat-acc-oth', fieldKey: 'actionRequired', fieldLabel: 'Action Required', fieldType: 'dropdown', isRequired: true, sortOrder: 0, appliesToActions: null, options: ['Other Access & Security Related Request', 'Other'] },

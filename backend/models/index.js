@@ -44,6 +44,11 @@ export const ChangeRequest = sequelize.define(
       defaultValue: 1,
       field: 'approval_cycle'
     },
+    // Approval-matrix chain frozen at submission (see services/approvalChain.service.js).
+    // null on requests created before migration 050: they keep the legacy two-stage flow.
+    approvalChain: { type: DataTypes.JSONB, allowNull: true, field: 'approval_chain' },
+    // Number of chain steps already approved.
+    approvalStep: { type: DataTypes.SMALLINT, allowNull: false, defaultValue: 0, field: 'approval_step' },
     managerReviewEnteredAt: {
       type: DataTypes.DATE,
       allowNull: true,
@@ -181,6 +186,19 @@ export const ChangeImplementerCategory = sequelize.define(
   }
 );
 
+// Categories a Cost Approver is responsible for (Pre-Spend category names and
+// Change Request category names). A Cost Approver with no rows approves every
+// category; once rows exist, only those categories (migration 050).
+export const CostApproverCategory = sequelize.define(
+  'CostApproverCategory',
+  {
+    id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+    userId: { type: DataTypes.INTEGER, allowNull: false, field: 'user_id' },
+    category: { type: DataTypes.STRING(120), allowNull: false }
+  },
+  { tableName: 'cost_approver_categories', timestamps: false }
+);
+
 CatalogCategory.hasMany(ChangeManagerCategory, { foreignKey: 'categoryId', as: 'assignedManagers' });
 ChangeManagerCategory.belongsTo(CatalogCategory, { foreignKey: 'categoryId' });
 
@@ -264,6 +282,7 @@ export const PreSpendApproval = sequelize.define(
   'PreSpendApproval',
   {
     id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+    stepIndex: { type: DataTypes.SMALLINT, allowNull: true, field: 'step_index' },
     preSpendRequestId: { type: DataTypes.STRING, allowNull: false, field: 'pre_spend_request_id' },
     stageId: { type: DataTypes.SMALLINT, allowNull: false, field: 'stage_id' },
     deciderId: { type: DataTypes.STRING(64), allowNull: false, field: 'decider_id' },
@@ -288,6 +307,7 @@ export const TravelApproval = sequelize.define(
   'TravelApproval',
   {
     id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+    stepIndex: { type: DataTypes.SMALLINT, allowNull: true, field: 'step_index' },
     travelRequestId: { type: DataTypes.STRING, allowNull: false, field: 'travel_request_id' },
     stageId: { type: DataTypes.SMALLINT, allowNull: false, field: 'stage_id' },
     deciderId: { type: DataTypes.STRING(64), allowNull: false, field: 'decider_id' },
@@ -315,6 +335,7 @@ export const models = {
   AuditLog,
   ChangeManagerCategory,
   ChangeImplementerCategory,
+  CostApproverCategory,
   Employee,
   UserS8,
   PreSpendRequest,

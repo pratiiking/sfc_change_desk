@@ -1,18 +1,24 @@
 import { Op } from 'sequelize';
-import { APPROVAL_STAGE, isManagerReviewStage, isStage2ReviewStage, initialApprovalState } from '../config/approvalWorkflow.js';
+import { APPROVAL_STAGE, isManagerReviewStage, isStage2ReviewStage, initialApprovalState, storableDeciderRoleId } from '../config/approvalWorkflow.js';
 import { TravelRequest } from '../models/TravelRequest.js';
 import { TravelApproval, Role, ApprovalDecision, ApprovalStage, APPROVAL_DECISION_ID, APPROVAL_STAGE_ID } from '../models/index.js';
 import { Employee } from '../models/Employee.js';
+import { ROLE } from '../config/constants.js';
 import { sequelize, getNextRequestCode } from '../config/database.js';
 import { getTravelDeskApproverEmails, getTravelAdminEmails, getBoardMemberEmails } from './userManagement.service.js';
 import {
   sendTravelCreatedEmail,
   sendTravelDecisionEmail,
-  sendManagerRejectionEmail
+  sendManagerRejectionEmail,
+  sendMail
 } from './mail.service.js';
 import { enqueueNotification } from './notificationQueue.service.js';
 import { buildDateFilterClause } from '../utils/dateFilterUtils.js';
 import { addAuditLog } from './auditLog.service.js';
+import {
+  buildTravelContext, resolveChain, currentStep, isChainComplete, actorMatchesStep,
+  getStepApproverEmails, getNotifyEmails, actorCanDecideStep
+} from './approvalChain.service.js';
 
 export const generateTravelCode = async (_tx = null) => {
   return await getNextRequestCode('TR', _tx);
@@ -135,10 +141,16 @@ export const createTravelService = async (data, user) => {
     validManagerId = mgrEmp.empId;
   }
 
+  // Approval matrix: who approves after the manager. null (no matrix rule) keeps the legacy flow.
+  const approvalChain = resolveChain('travel', buildTravelContext({ ...data, travelMode, departureDate }));
+  if (approvalChain) isShortNotice = approvalChain.steps.some((st) => st.roleKey === 'BOARD');
+
   const created = await TravelRequest.create({
     requestCode,
     employeeId,
     managerId: validManagerId,
+    approvalChain,
+    approvalStep: 0,
     travelMode,
     purpose: data.purpose || data['Purpose of visit'] || '',
     tripType: data.tripType || data['Trip type'] || data['Journey type'] || '',
@@ -316,14 +328,19 @@ export const getTravelRequestsService = async ({ user, userId, isWorklist = fals
     const canAct = isWorklist && isPendingItem && !isSelfItem && (
       isStage1Item
         ? (isAssignedManager || canDecideStage1)
+        : r.approvalChain
+          ? actorMatchesStep(r.approvalChain, r.approvalStep, user)
         : r.isShortNotice
           ? canDecideStage2ShortNotice // short-notice/premium requires Board-level authorization
           : (canDecideStage2Standard || canDecideStage2ShortNotice)
     );
 
+    const canBook = isWorklist && r.status === 'Approved' && !isSelfItem && canBookTravel(user);
+
     return {
       id: r.id,
       canAct,
+      canBook,
       requestCode: r.requestCode,
       travellerName: r.travellerName,
       travellerEmail: r.travellerEmail,
@@ -342,6 +359,9 @@ export const getTravelRequestsService = async ({ user, userId, isWorklist = fals
       returnDate: r.returnDate,
       preferredTimeSlot: r.preferredTimeSlot,
       isShortNotice: r.isShortNotice,
+      approvalChain: r.approvalChain || null,
+      approvalStep: r.approvalStep || 0,
+      currentApprover: r.approvalChain && !isManagerReviewStage(r.approvalStage) ? (currentStep(r.approvalChain, r.approvalStep)?.roleLabel || null) : null,
       bookingDetails: r.bookingDetails || {},
       status: r.status,
       approvalStage: r.approvalStage || APPROVAL_STAGE.MANAGER_REVIEW,
@@ -398,6 +418,10 @@ export const getTravelRequestsService = async ({ user, userId, isWorklist = fals
       Rejected: rejected
     },
     actionableCount: await (async () => {
+      const awaitingBooking = isWorklist && canBookTravel(user)
+        ? await TravelRequest.count({ where: { status: 'Approved', ...(myEmployeeId ? { employeeId: { [Op.ne]: myEmployeeId } } : {}) } })
+        : 0;
+      return awaitingBooking + await (async () => {
       // Over the FULL matching set, not just the current page, so it doesn't
       // silently undercount past the page size.
       if (!isWorklist) return 0;
@@ -424,13 +448,84 @@ export const getTravelRequestsService = async ({ user, userId, isWorklist = fals
 
       const actionableWhere = { status: { [Op.iLike]: '%Pending%' } };
       if (exclusions.length > 0) actionableWhere[Op.and] = exclusions;
-      // Only roles holding travel.stage2.decide.shortNotice can act on short-notice
-      // requests; plain Travel Admins (standard only) are restricted to non-short-notice ones.
-      if (!canDecideStage2ShortNotice) actionableWhere.isShortNotice = false;
 
-      return TravelRequest.count({ where: actionableWhere });
+      // Requests with an approval-matrix chain are actionable only by the role of the
+      // step awaiting a decision; older requests keep the permission-based rule.
+      const pendingRows = await TravelRequest.findAll({
+        where: actionableWhere,
+        attributes: ['approvalStage', 'approvalChain', 'approvalStep', 'isShortNotice']
+      });
+      return pendingRows.filter((r) => {
+        if (isManagerReviewStage(r.approvalStage)) return canDecideStage1;
+        if (r.approvalChain) return actorMatchesStep(r.approvalChain, r.approvalStep, user);
+        return canDecideStage2ShortNotice || !r.isShortNotice;
+      }).length;
+      })();
     })()
   };
+};
+
+// Booking: once a request is fully approved the Travel Desk Manager books it and marks it Booked.
+// Only the Travel Desk Manager role (and Super Admin) may do this.
+export const canBookTravel = (actor) => Boolean(actor?.isSuperAdmin || actor?.roleId === ROLE.TRAVEL_ADMIN);
+
+const bookTravelRequest = async ({ req, actionComment, actor, transaction }) => {
+  if (!canBookTravel(actor)) {
+    const err = new Error('Unauthorized: only the Travel Desk Manager can mark a travel request as Booked.');
+    err.statusCode = 403;
+    throw err;
+  }
+  if (req.status !== 'Approved') {
+    const err = new Error(req.status === 'Booked'
+      ? 'This travel request is already marked as Booked.'
+      : `Only an approved travel request can be booked (current status: ${req.status}).`);
+    err.statusCode = req.status === 'Booked' ? 409 : 400;
+    throw err;
+  }
+  const [requester, bookerEmpId] = await Promise.all([
+    Employee.findOne({ where: { empId: req.employeeId }, attributes: ['name', 'email'] }),
+    actor?.employeeBusinessId || resolveEmployeeIdByEmail(actor?.email)
+  ]);
+  if (!bookerEmpId) {
+    const err = new Error('Unable to resolve your employee record. Cannot record this booking.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (String(bookerEmpId) === String(req.employeeId)) {
+    const err = new Error('Separation of duties violation: you cannot book your own travel request.');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  req.status = 'Booked';
+  req.bookingDetails = {
+    ...(req.bookingDetails || {}),
+    booking: {
+      reference: actionComment,
+      bookedBy: actor?.displayName || actor?.name || actor?.email || 'Travel Desk',
+      bookedByEmail: actor?.email || null,
+      bookedAt: new Date().toISOString()
+    }
+  };
+  if (typeof req.changed === 'function') req.changed('bookingDetails', true);
+  await req.save({ transaction });
+
+  await addAuditLog({
+    actorId: bookerEmpId,
+    action: 'Booked Travel',
+    ref: req.requestCode,
+    detail: `Travel Desk booked Travel request ${req.requestCode}. Booking details: "${actionComment}"`
+  }, transaction);
+
+  if (requester?.email) {
+    sendMail({
+      to: requester.email,
+      includeSuperAdmins: false,
+      subject: `Booked: Travel Booking Request ${req.requestCode}`,
+      text: `Hi ${requester.name || ''},\n\nYour travel request ${req.requestCode} (${req.travelMode}: ${req.fromLocation || ''} to ${req.toLocation || ''}) has been booked by the Travel Desk.\n\nBooking details: ${actionComment}\n`
+    }).catch((err) => console.error('[mail] travel booked notice failed:', err.message));
+  }
+  return req;
 };
 
 export const handleTravelActionService = async ({ id, action, comment, actor }) => {
@@ -457,7 +552,11 @@ const handleTravelActionWithinTransaction = async ({ id, action, actionComment, 
     throw err;
   }
 
-  if (['Approved', 'Rejected'].includes(req.status)) {
+  if (action === 'book') {
+    return bookTravelRequest({ req, actionComment, actor, transaction });
+  }
+
+  if (['Approved', 'Rejected', 'Booked'].includes(req.status)) {
     const err = new Error(`This travel request has already been ${req.status.toLowerCase()} by another reviewer.`);
     err.statusCode = 409;
     throw err;
@@ -494,6 +593,67 @@ const handleTravelActionWithinTransaction = async ({ id, action, actionComment, 
     throw err;
   }
 
+  const deciderRoleLabel = actor?.role || actor?.roleName || 'Approver';
+  const approvalChain = req.approvalChain || null;
+
+  // Writes the final decision (approved or rejected), the ledger row, the audit log and the notices.
+  const finishRequest = async ({ stageId, stepIndex, finalAction }) => {
+    const newStatus = finalAction === 'approve' ? 'Approved' : 'Rejected';
+
+    req.status = newStatus;
+    req.approvalStage = finalAction === 'approve' ? APPROVAL_STAGE.COMPLETED : APPROVAL_STAGE.REJECTED;
+    await req.save({ transaction });
+
+    await TravelApproval.create({
+      travelRequestId: req.id,
+      stageId,
+      stepIndex,
+      deciderId: deciderEmployeeId,
+      deciderRoleId: storableDeciderRoleId(actor?.roleId),
+      decisionId: finalAction === 'approve' ? APPROVAL_DECISION_ID.APPROVED : APPROVAL_DECISION_ID.REJECTED,
+      comment: actionComment,
+      decidedAt: new Date()
+    }, { transaction });
+
+    await addAuditLog({
+      actorId: deciderEmployeeId,
+      action: finalAction === 'approve' ? 'Approved Travel' : 'Rejected Travel',
+      ref: req.requestCode,
+      detail: `${deciderRoleLabel} ${finalAction === 'approve' ? 'approved' : 'rejected'} Travel request ${req.requestCode}: "${actionComment || 'No comment'}"`
+    }, transaction);
+
+    // Notify Traveller, Travel Admin, and Finance (FINANCE_NOTIFICATION_EMAIL if set)
+    Promise.all([
+      approvalChain ? Promise.resolve([]) : getTravelAdminEmails(),
+      // Matrix notification: the roles told once a request is fully approved (Travel Desk Manager).
+      approvalChain && finalAction === 'approve' ? getNotifyEmails(approvalChain) : Promise.resolve([])
+    ]).then(([adminEmails, notifyEmails]) => {
+      const financeEmail = !approvalChain && process.env.FINANCE_NOTIFICATION_EMAIL ? [process.env.FINANCE_NOTIFICATION_EMAIL] : [];
+      if (!approvalChain && !process.env.FINANCE_NOTIFICATION_EMAIL) {
+        console.warn('[mail] FINANCE_NOTIFICATION_EMAIL is unset in backend environment. Continuing without finance copy.');
+      }
+      const ccRecipients = Array.from(new Set([...adminEmails, ...financeEmail, ...notifyEmails])).filter(Boolean);
+
+      sendTravelDecisionEmail({
+        travelReq: {
+          ...(req.toJSON ? req.toJSON() : req),
+          travellerEmail: reqEmployeeRecord?.email || null,
+          travellerName: reqEmployeeRecord?.name || null,
+          managerEmail: reqManagerRecord?.email || null,
+          managerName: reqManagerRecord?.name || null
+        },
+        action: finalAction,
+        comment: actionComment,
+        deciderName: actor?.displayName || actor?.name || actor?.email || 'Approver',
+        deciderRole: deciderRoleLabel,
+        cc: ccRecipients
+      }).catch((err) => console.error('[mail] travel decision email failed:', err.message));
+    }).catch((err) => console.error('[mail] Stage 2 travel decision notify error:', err.message));
+
+    return req;
+
+  };
+
   const isStage1 = isManagerReviewStage(req.approvalStage);
   const isStage2 = isStage2ReviewStage(req.approvalStage, req.status, 'Pending Approval');
 
@@ -517,7 +677,7 @@ const handleTravelActionWithinTransaction = async ({ id, action, actionComment, 
         travelRequestId: req.id,
         stageId: APPROVAL_STAGE_ID.MANAGER_REVIEW,
         deciderId: deciderEmployeeId,
-        deciderRoleId: actor?.roleId || null,
+        deciderRoleId: storableDeciderRoleId(actor?.roleId),
         decisionId: APPROVAL_DECISION_ID.REJECTED,
         comment: actionComment,
         decidedAt: new Date()
@@ -544,16 +704,22 @@ const handleTravelActionWithinTransaction = async ({ id, action, actionComment, 
       return req;
     }
 
+    if (action === 'approve' && approvalChain && isChainComplete(approvalChain, 0)) {
+      // Matrix: the manager's approval is the only one this request needs.
+      return finishRequest({ stageId: APPROVAL_STAGE_ID.MANAGER_REVIEW, stepIndex: null, finalAction: 'approve' });
+    }
+
     if (action === 'approve') {
       req.status = 'Pending Approval';
       req.approvalStage = APPROVAL_STAGE.STAGE_2_REVIEW;
+      req.approvalStep = 0;
       await req.save({ transaction });
 
       await TravelApproval.create({
         travelRequestId: req.id,
         stageId: APPROVAL_STAGE_ID.MANAGER_REVIEW,
         deciderId: deciderEmployeeId,
-        deciderRoleId: actor?.roleId || null,
+        deciderRoleId: storableDeciderRoleId(actor?.roleId),
         decisionId: APPROVAL_DECISION_ID.APPROVED,
         comment: actionComment,
         decidedAt: new Date()
@@ -566,8 +732,11 @@ const handleTravelActionWithinTransaction = async ({ id, action, actionComment, 
         detail: `Reporting Manager approved Travel request ${req.requestCode} and forwarded to Travel Desk.`
       }, transaction);
 
-      // Notify Travel Admin / Board Members for Stage 2
-      getTravelDeskApproverEmails(req.isShortNotice).then((approverEmails) => {
+      // Notify the holders of the first approval step (or the legacy Stage 2 approvers)
+      (approvalChain
+        ? getStepApproverEmails(currentStep(approvalChain, 0))
+        : getTravelDeskApproverEmails(req.isShortNotice)
+      ).then((approverEmails) => {
         sendTravelCreatedEmail({
           travelReq: req.toJSON ? req.toJSON() : req,
           requesterName: reqEmployeeRecord?.name || null,
@@ -579,6 +748,49 @@ const handleTravelActionWithinTransaction = async ({ id, action, actionComment, 
 
       return req;
     }
+  }
+
+  // Stage 2. With an approval-matrix chain, the step's role decides. Requests created
+  // before the matrix have no chain and use the permission checks below.
+  if (approvalChain) {
+    if (!(await actorCanDecideStep(approvalChain, req.approvalStep, actor))) {
+      const step = currentStep(approvalChain, req.approvalStep);
+      const err = new Error(`Unauthorized: this travel request is waiting for ${step ? step.roleLabel : 'an approver'}.`);
+      err.statusCode = 403;
+      throw err;
+    }
+    const stepIndex = req.approvalStep + 1;
+    if (action === 'approve' && !isChainComplete(approvalChain, stepIndex)) {
+      req.approvalStep = stepIndex;
+      await req.save({ transaction });
+      await TravelApproval.create({
+        travelRequestId: req.id,
+        stageId: APPROVAL_STAGE_ID.STAGE_2_REVIEW,
+        stepIndex,
+        deciderId: deciderEmployeeId,
+        deciderRoleId: storableDeciderRoleId(actor?.roleId),
+        decisionId: APPROVAL_DECISION_ID.APPROVED,
+        comment: actionComment,
+        decidedAt: new Date()
+      }, { transaction });
+      await addAuditLog({
+        actorId: deciderEmployeeId,
+        action: 'Approved Travel (Step)',
+        ref: req.requestCode,
+        detail: `${deciderRoleLabel} approved step ${stepIndex} of ${approvalChain.steps.length} for Travel request ${req.requestCode}.`
+      }, transaction);
+      getStepApproverEmails(currentStep(approvalChain, stepIndex)).then((approverEmails) => {
+        sendTravelCreatedEmail({
+          travelReq: req.toJSON ? req.toJSON() : req,
+          requesterName: reqEmployeeRecord?.name || null,
+          requesterEmail: reqEmployeeRecord?.email || null,
+          approverEmails,
+          isShortNotice: req.isShortNotice
+        });
+      }).catch((err) => console.error('[mail] travel next-step notify failed:', err.message));
+      return req;
+    }
+    return finishRequest({ stageId: APPROVAL_STAGE_ID.STAGE_2_REVIEW, stepIndex: stepIndex, finalAction: action });
   }
 
   // Stage 2: gated by travel.stage2.decide.standard / .shortNotice.
@@ -596,55 +808,5 @@ const handleTravelActionWithinTransaction = async ({ id, action, actionComment, 
     }
   }
 
-  const deciderRoleLabel = actor?.role || actor?.roleName || 'Approver';
-  const newStatus = action === 'approve' ? 'Approved' : 'Rejected';
-
-  req.status = newStatus;
-  req.approvalStage = action === 'approve' ? APPROVAL_STAGE.COMPLETED : APPROVAL_STAGE.REJECTED;
-  await req.save({ transaction });
-
-  await TravelApproval.create({
-    travelRequestId: req.id,
-    stageId: APPROVAL_STAGE_ID.STAGE_2_REVIEW,
-    deciderId: deciderEmployeeId,
-    deciderRoleId: actor?.roleId || null,
-    decisionId: action === 'approve' ? APPROVAL_DECISION_ID.APPROVED : APPROVAL_DECISION_ID.REJECTED,
-    comment: actionComment,
-    decidedAt: new Date()
-  }, { transaction });
-
-  await addAuditLog({
-    actorId: deciderEmployeeId,
-    action: action === 'approve' ? 'Approved Travel' : 'Rejected Travel',
-    ref: req.requestCode,
-    detail: `${deciderRoleLabel} ${action === 'approve' ? 'approved' : 'rejected'} Travel request ${req.requestCode}: "${actionComment || 'No comment'}"`
-  }, transaction);
-
-  // Notify Traveller, Travel Admin, and Finance (FINANCE_NOTIFICATION_EMAIL if set)
-  Promise.all([
-    getTravelAdminEmails()
-  ]).then(([adminEmails]) => {
-    const financeEmail = process.env.FINANCE_NOTIFICATION_EMAIL ? [process.env.FINANCE_NOTIFICATION_EMAIL] : [];
-    if (!process.env.FINANCE_NOTIFICATION_EMAIL) {
-      console.warn('[mail] FINANCE_NOTIFICATION_EMAIL is unset in backend environment. Continuing without finance copy.');
-    }
-    const ccRecipients = Array.from(new Set([...adminEmails, ...financeEmail])).filter(Boolean);
-
-    sendTravelDecisionEmail({
-      travelReq: {
-        ...(req.toJSON ? req.toJSON() : req),
-        travellerEmail: reqEmployeeRecord?.email || null,
-        travellerName: reqEmployeeRecord?.name || null,
-        managerEmail: reqManagerRecord?.email || null,
-        managerName: reqManagerRecord?.name || null
-      },
-      action,
-      comment: actionComment,
-      deciderName: actor?.displayName || actor?.name || actor?.email || 'Approver',
-      deciderRole: deciderRoleLabel,
-      cc: ccRecipients
-    }).catch((err) => console.error('[mail] travel decision email failed:', err.message));
-  }).catch((err) => console.error('[mail] Stage 2 travel decision notify error:', err.message));
-
-  return req;
+  return finishRequest({ stageId: APPROVAL_STAGE_ID.STAGE_2_REVIEW, stepIndex: null, finalAction: action });
 };

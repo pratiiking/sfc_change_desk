@@ -88,11 +88,10 @@ export const getCategoryMetricsService = async (userId = null, { dateFilter = nu
 
   const CANONICAL_CATEGORIES = [
     { id: 'cat-asset', name: 'IT Asset', color: '#D97706' },
-    { id: 'cat-o365', name: 'Office 365 & Collaboration', color: '#475569' },
+    { id: 'cat-o365', name: 'O365', color: '#475569' },
     { id: 'cat-acc', name: 'Access & Security', color: '#7C3AED' },
-    { id: 'cat-net', name: 'Network & Connectivity', color: '#0D9488' },
-    { id: 'cat-sec', name: 'Security Tools & Policies', color: '#DC2626' },
-    { id: 'cat-srv', name: 'Server & Infra', color: '#2563EB' }
+    { id: 'cat-net', name: 'Network, Server & IT', color: '#0D9488' },
+    { id: 'cat-sec', name: 'Security Tools & Policies', color: '#DC2626' }
   ];
 
   const andClauses = [

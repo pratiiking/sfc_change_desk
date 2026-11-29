@@ -13,7 +13,7 @@ import TravelDeskPage from './pages/travelDesk.page';
 import VisitorAppointmentPage from './pages/visitorAppointment.page';
 import ApprovalActionPage from './pages/approvalAction.page';
 import { getSession, saveSession, clearSession, fetchMe } from './lib/auth.lib';
-import { ROLE } from './lib/permissions.lib';
+import { ROLE, getAllowedWorklistModules } from './lib/permissions.lib';
 
 /* ── Route Wrapper Helpers ───────────────────────────────────── */
 function DashboardRoute({ isOrg = false }) {
@@ -80,7 +80,7 @@ function WorklistRoute() {
   const isAdmin = isSuperAdmin || isTravelAdmin || isPreSpendAdmin || isChangeAdmin || roleId === ROLE.ADMIN_LEGACY || roleName.includes('admin');
   const isChangeManager = roleId === ROLE.CHANGE_MANAGER || roleName.includes('manager');
   const isChangeImplementer = roleId === ROLE.CHANGE_IMPLEMENTER || roleName.includes('implementer');
-  const isApprover = isSuperAdmin || isBoardUser || isAdmin || isChangeManager || isChangeImplementer;
+  const isApprover = isSuperAdmin || isBoardUser || isAdmin || isChangeManager || isChangeImplementer || getAllowedWorklistModules(user).length > 0;
 
   if (!isApprover) {
     return <Navigate to="/dashboard" replace />;

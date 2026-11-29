@@ -361,21 +361,21 @@ export default function TravelDeskPage({ onNavigate, user, travellerName = '', d
     setStep(3);
   };
 
+  // Mirrors the approval matrix (docs/Approval_Matrix.xlsx). The server decides the real
+  // chain when the request is created; this only tells the traveller what to expect.
   const checkBoardApprovalRequired = () => {
-    // 1. Flight Board Approval Rules: Premium Economy / Business OR < 7 days notice
+    const isTrain = String(category || '').toLowerCase() === 'train';
+
+    // Flights: international always needs the Board. Domestic needs the Board under
+    // 7 days and the Travel Desk Admin at 7 days or more.
     if (isFlight) {
-      const travelClass = String(values['Travel class'] || 'Economy').toLowerCase();
-      if (travelClass.includes('premium') || travelClass.includes('business')) {
-        return {
-          required: true,
-          reason: `${values['Travel class'] || 'Premium/Business'} class flight booking selected. The request will be routed for additional Board approval.`
-        };
+      if (String(values['Flight type'] || 'Domestic').toLowerCase().startsWith('int')) {
+        return { required: true, reason: 'International flight. The request will be routed to the Board after your manager approves.' };
       }
 
       const travelDateStr = isMultiCityFlight
         ? (multiCityLegs[0]?.travelDate || '')
         : (values['Date of travel'] || values['Date of journey'] || values['Check-in date']);
-
       if (!travelDateStr) return { required: false, reason: '' };
 
       const parts = travelDateStr.split('-');
@@ -386,48 +386,33 @@ export default function TravelDeskPage({ onNavigate, user, travellerName = '', d
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       travelDate.setHours(0, 0, 0, 0);
-
-      const diffDays = Math.ceil((travelDate - today) / (1000 * 60 * 60 * 24));
-      if (diffDays >= 0 && diffDays < 7) {
-        return {
-          required: true,
-          reason: 'This travel date is less than 7 days from today. The request will be routed for additional Board approval.'
-        };
+      const diffDays = Math.round((travelDate - today) / (1000 * 60 * 60 * 24));
+      if (diffDays < 7) {
+        return { required: true, reason: 'This travel date is less than 7 days from today. The request will be routed to the Board after your manager approves.' };
       }
+      return { required: true, reason: 'The request will be routed to the Travel Desk Admin after your manager approves.' };
     }
 
-    // 2. Cab Board Approval Rules
+    // Cabs (inter-city, local and airport): premium cab, an SUV under 3 passengers or a sedan under 2 need the Travel Desk Admin.
     if (isCab) {
       const passengers = parseInt(values['Number of passengers'] || '1', 10) || 1;
       const cabTypeStr = String(values['Cab type'] || 'Hatchback').toLowerCase();
 
-      // Rule 2: Premium (Innova, etc.) always requires board approval
       if (cabTypeStr.includes('premium') || cabTypeStr.includes('innova')) {
-        return {
-          required: true,
-          reason: 'Premium cab booking selected. The request will be routed for additional Board approval.'
-        };
+        return { required: true, reason: 'Premium cab selected. The request will be routed to the Travel Desk Admin after your manager approves.' };
       }
+      if ((cabTypeStr.includes('suv') || cabTypeStr.includes('ertiga')) && passengers < 3) {
+        return { required: true, reason: `SUV requested for ${passengers} passenger${passengers > 1 ? 's' : ''} (fewer than 3). The request will be routed to the Travel Desk Admin after your manager approves.` };
+      }
+      if ((cabTypeStr.includes('sedan') || cabTypeStr.includes('dzire') || cabTypeStr.includes('aura')) && passengers < 2) {
+        return { required: true, reason: 'Sedan requested for a single passenger. The request will be routed to the Travel Desk Admin after your manager approves.' };
+      }
+    }
 
-      // Rule 1: SUV with < 3 passengers requires board approval
-      if (cabTypeStr.includes('suv') || cabTypeStr.includes('ertiga')) {
-        if (passengers < 3) {
-          return {
-            required: true,
-            reason: `SUV requested for ${passengers} passenger${passengers > 1 ? 's' : ''} (less than 3 passengers). The request will be routed for additional Board approval.`
-          };
-        }
-      }
-
-      // Rule 3: Sedan with < 2 passengers (single passenger) requires board approval
-      if (cabTypeStr.includes('sedan') || cabTypeStr.includes('dzire') || cabTypeStr.includes('aura')) {
-        if (passengers < 2) {
-          return {
-            required: true,
-            reason: 'Sedan requested for a single passenger. The request will be routed for additional Board approval.'
-          };
-        }
-      }
+    // Trains: 2AC and Executive Chair Car need the Travel Desk Admin.
+    const trainClass = String(values['Travel class'] || '').toLowerCase();
+    if (isTrain && (trainClass === '2a' || trainClass === '1a' || trainClass.includes('executive'))) {
+      return { required: true, reason: 'AC / Executive class train selected. The request will be routed to the Travel Desk Admin after your manager approves.' };
     }
 
     return { required: false, reason: '' };
@@ -1014,10 +999,10 @@ export default function TravelDeskPage({ onNavigate, user, travellerName = '', d
               </div>
               <div>
                 <div className="text-[0.85rem] font-bold leading-[1.3] text-[#854D0E]">
-                  Board approval will be required
+                  Additional approval will be required
                 </div>
                 <p className="m-0 mt-[0.2rem] text-[0.8rem] leading-[1.45] text-[#713F12]">
-                  {boardApprovalInfo.reason || 'This booking requires additional Board member sign-off per corporate travel policy.'}
+                  {boardApprovalInfo.reason || 'This booking requires an additional approval per corporate travel policy.'}
                 </p>
               </div>
             </div>
@@ -1081,10 +1066,10 @@ export default function TravelDeskPage({ onNavigate, user, travellerName = '', d
               </div>
               <div>
                 <div className="text-[0.85rem] font-bold leading-[1.3] text-[#854D0E]">
-                  Board approval will be required
+                  Additional approval will be required
                 </div>
                 <p className="m-0 mt-[0.2rem] text-[0.8rem] leading-[1.45] text-[#713F12]">
-                  {boardApprovalInfo.reason || 'This booking requires additional Board member sign-off per corporate travel policy.'}
+                  {boardApprovalInfo.reason || 'This booking requires an additional approval per corporate travel policy.'}
                 </p>
               </div>
             </div>

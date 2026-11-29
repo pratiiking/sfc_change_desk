@@ -81,17 +81,23 @@ function SettingsPage({ user }) {
 
   const defaultCategoriesList = [
     { id: 'cat-asset', name: 'IT Asset' },
-    { id: 'cat-o365', name: 'Office 365 & Collaboration' },
+    { id: 'cat-o365', name: 'O365' },
     { id: 'cat-acc', name: 'Access & Security' },
-    { id: 'cat-net', name: 'Network & Connectivity' },
-    { id: 'cat-sec', name: 'Security Tools & Policies' },
-    { id: 'cat-srv', name: 'Server & Infra' }
+    { id: 'cat-net', name: 'Network, Server & IT' },
+    { id: 'cat-sec', name: 'Security Tools & Policies' }
   ];
 
   const [newUserCmCategories, setNewUserCmCategories] = useState([]);
   const [newUserCiCategories, setNewUserCiCategories] = useState([]);
   const [editingUserCmCategories, setEditingUserCmCategories] = useState([]);
   const [editingUserCiCategories, setEditingUserCiCategories] = useState([]);
+  // Cost Approver: spend categories this person approves (none selected = every category).
+  const COST_CATEGORY_OPTIONS = [
+    'IT Hardware', 'Software & SaaS', 'Professional Services', 'Marketing & Event',
+    'Facilities & Housekeeping', 'Employee Welfare', 'IT Asset'
+  ];
+  const [newUserCostCategories, setNewUserCostCategories] = useState([]);
+  const [editingUserCostCategories, setEditingUserCostCategories] = useState([]);
 
   const { data: categoriesData } = useQuery({
     queryKey: ['settings-categories'],
@@ -148,20 +154,30 @@ function SettingsPage({ user }) {
   const auditLogsTotal = auditLogsData?.total || 0;
   const ROLE_TO_ID = {
     'Super Admin': ROLE.SUPER_ADMIN,
-    'Admin': ROLE.ADMIN_LEGACY,
     'Change Desk Admin': ROLE.CHANGE_ADMIN,
     'Pre-Spend Admin': ROLE.PRESPEND_ADMIN,
-    'Travel Desk Admin': ROLE.TRAVEL_ADMIN,
+    'Travel Desk Manager': ROLE.TRAVEL_ADMIN,
+    'Travel Desk Admin': ROLE.TRAVEL_APPROVER,
+    'Cost Approver': ROLE.COST_APPROVER,
+    'IT Admin': ROLE.IT_ADMIN,
+    'SOC Manager': ROLE.SOC_MANAGER,
+    'IT Security Approver': ROLE.IT_SECURITY_APPROVER,
+    'Finance': ROLE.FINANCE,
     'Change Manager': ROLE.CHANGE_MANAGER,
     'Change Implementer': ROLE.CHANGE_IMPLEMENTER,
     'Board Member': ROLE.BOARD
   };
 
   const ALL_ASSIGNABLE_ROLES = [
-    'Admin',
     'Change Desk Admin',
     'Pre-Spend Admin',
+    'Travel Desk Manager',
     'Travel Desk Admin',
+    'Cost Approver',
+    'IT Admin',
+    'SOC Manager',
+    'IT Security Approver',
+    'Finance',
     'Change Manager',
     'Change Implementer',
     'Board Member',
@@ -176,6 +192,8 @@ function SettingsPage({ user }) {
   const ASSIGNABLE_ROLES = ALL_ASSIGNABLE_ROLES
     .filter((name) => {
       const rank = roleRankById.get(ROLE_TO_ID[name]);
+      // A Super Admin may also assign Super Admin; everyone else only sees roles below their own.
+      if (name === 'Super Admin' && user?.roleId === ROLE.SUPER_ADMIN) return true;
       return rank !== undefined && rank > actorRank;
     })
     .sort((a, b) => roleRankById.get(ROLE_TO_ID[a]) - roleRankById.get(ROLE_TO_ID[b]));
@@ -198,6 +216,7 @@ function SettingsPage({ user }) {
     });
     setEditingUserCmCategories([]);
     setEditingUserCiCategories([]);
+    setEditingUserCostCategories(Array.isArray(targetUser.costCategories) ? targetUser.costCategories : []);
     setIsLoadingCategories(true);
     try {
       const [cmRes, ciRes] = await Promise.all([
@@ -248,7 +267,8 @@ function SettingsPage({ user }) {
       roles: assignedRoles,
       categoryIds: Array.from(new Set([...editingUserCmCategories, ...editingUserCiCategories])),
       cmCategoryIds: hasCM ? editingUserCmCategories : [],
-      ciCategoryIds: hasCI ? editingUserCiCategories : []
+      ciCategoryIds: hasCI ? editingUserCiCategories : [],
+      costCategories: assignedRoles.includes('Cost Approver') ? editingUserCostCategories : []
     };
 
     try {
@@ -359,7 +379,8 @@ function SettingsPage({ user }) {
       roles: assignedRoles,
       categoryIds: allCategoryIds,
       cmCategoryIds: hasCM ? newUserCmCategories : [],
-      ciCategoryIds: hasCI ? newUserCiCategories : []
+      ciCategoryIds: hasCI ? newUserCiCategories : [],
+      costCategories: assignedRoles.includes('Cost Approver') || newUser.selectedRoleToAdd === 'Cost Approver' ? newUserCostCategories : []
     };
 
     try {
@@ -402,6 +423,7 @@ function SettingsPage({ user }) {
       });
       setNewUserCmCategories([]);
       setNewUserCiCategories([]);
+      setNewUserCostCategories([]);
     } catch (err) {
       console.error('Failed to invite user via API:', err);
       toast.error(`Error inviting user: ${err.message}`);
@@ -837,6 +859,28 @@ function SettingsPage({ user }) {
                 </div>
               </div>
 
+              {/* Category Assignment Box for Cost Approver */}
+              {(newUser.roles?.includes('Cost Approver') || newUser.selectedRoleToAdd === 'Cost Approver') && (
+                <div className="mb-2">
+                  <label className="mb-[0.4rem] block text-[0.825rem] font-semibold text-foreground">
+                    Categories this Cost Approver approves
+                  </label>
+                  <p className="mb-1 text-[0.75rem] text-muted-foreground">Leave all unchecked to approve every category.</p>
+                  <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-input p-3">
+                    {COST_CATEGORY_OPTIONS.map((name) => (
+                      <label key={name} className="flex cursor-pointer items-center gap-[0.4rem] text-[0.825rem] text-foreground">
+                        <input
+                          type="checkbox"
+                          checked={newUserCostCategories.includes(name)}
+                          onChange={(e) => setNewUserCostCategories(prev => e.target.checked ? [...prev, name] : prev.filter(c => c !== name))}
+                        />
+                        <span>{name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Category Assignment Box for Change Manager */}
               {(newUser.roles?.includes('Change Manager') || newUser.selectedRoleToAdd === 'Change Manager') && (
                 <div className="mb-2">
@@ -1055,6 +1099,28 @@ function SettingsPage({ user }) {
                   )}
                 </div>
               </div>
+
+              {/* Category Assignment Box for Cost Approver */}
+              {(editingUser.roles?.includes('Cost Approver') || editingUser.selectedRoleToAdd === 'Cost Approver') && (
+                <div className="mb-2">
+                  <label className="mb-[0.4rem] block text-[0.825rem] font-semibold text-foreground">
+                    Categories this Cost Approver approves
+                  </label>
+                  <p className="mb-1 text-[0.75rem] text-muted-foreground">Leave all unchecked to approve every category.</p>
+                  <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-input p-3">
+                    {COST_CATEGORY_OPTIONS.map((name) => (
+                      <label key={name} className="flex cursor-pointer items-center gap-[0.4rem] text-[0.825rem] text-foreground">
+                        <input
+                          type="checkbox"
+                          checked={editingUserCostCategories.includes(name)}
+                          onChange={(e) => setEditingUserCostCategories(prev => e.target.checked ? [...prev, name] : prev.filter(c => c !== name))}
+                        />
+                        <span>{name}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Category Assignment Box for Change Manager */}
               {(editingUser.roles?.includes('Change Manager') || editingUser.selectedRoleToAdd === 'Change Manager') && (

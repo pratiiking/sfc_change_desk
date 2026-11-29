@@ -10,7 +10,8 @@ export const PRE_SPEND_CATEGORIES = [
       'Server / Storage',
       'Printer / Scanner',
       'Accessories / Peripherals',
-      'Audio Visual / Conference Room'
+      'Audio Visual / Conference Room',
+      'Other'
     ]
   },
   {
@@ -24,7 +25,8 @@ export const PRE_SPEND_CATEGORIES = [
       'CRM / ERP / Business App',
       'Design / Creative Tool',
       'AI Tool / Platform',
-      'Domain / SSL / Digital Asset'
+      'Domain / SSL / Digital Asset',
+      'Other'
     ]
   },
   {
@@ -38,7 +40,8 @@ export const PRE_SPEND_CATEGORIES = [
       'Training & Facilitation',
       'Outsourced Manpower',
       'Research & Advisory',
-      'Design / Creative Agency'
+      'Design / Creative Agency',
+      'Other'
     ]
   },
   {
@@ -52,7 +55,8 @@ export const PRE_SPEND_CATEGORIES = [
       'Merchandise / Gifts',
       'PR & Media',
       'Content Production',
-      'Photography / Videography'
+      'Photography / Videography',
+      'Other'
     ]
   },
   {
@@ -66,7 +70,8 @@ export const PRE_SPEND_CATEGORIES = [
       'Housekeeping Supplies',
       'Pest Control',
       'Pantry Supplies / Equipment',
-      'Security / Access Control'
+      'Security / Access Control',
+      'Other'
     ]
   },
   {
@@ -80,21 +85,8 @@ export const PRE_SPEND_CATEGORIES = [
       'Employee Engagement Activity',
       'Joining Kit',
       'Festival Gift',
-      'Emergency Employee Support'
-    ]
-  },
-  {
-    name: 'Travel & Hospitality',
-    description: 'Reimbursable business travel expenses',
-    subcategories: [
-      'Flight Reimbursement',
-      'Cab / Local Conveyance',
-      'Train Reimbursement',
-      'Bus Reimbursement',
-      'Hotel Reimbursement',
-      'Business Meals',
-      'Visa / Travel Documentation',
-      'Other Travel Expense'
+      'Emergency Employee Support',
+      'Other'
     ]
   },
   {
@@ -108,7 +100,8 @@ export const PRE_SPEND_CATEGORIES = [
       'Compliance / Statutory Deadline',
       'Business Continuity',
       'Critical Replacement',
-      'Other Exceptional Expense'
+      'Other Exceptional Expense',
+      'Other'
     ]
   }
 ];
@@ -142,3 +135,10 @@ export const EXCEPTION_OPTIONS = [
   'Compatibility requirement',
   'Low-value spend'
 ];
+
+// Marketing & Event: one event approval can cover several sub categories
+// (for example Sponsorship + Print + Gifts + Travel for the event), so more than one can be selected.
+export const MULTI_SELECT_SUBCATEGORY_CATEGORIES = ['Marketing & Event'];
+
+// Categories that ask for the expected business in the next quarter.
+export const EXPECTED_BUSINESS_CATEGORIES = ['Marketing & Event'];

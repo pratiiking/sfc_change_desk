@@ -431,6 +431,24 @@ export default function PreSpendDetailsModal({ item, onClose, onApprove, onRejec
                   {formatCleanDate(item.neededByDate || item.neededBy)}
                 </div>
               </div>
+
+              {item.expectedBusinessNextQuarter && (
+                <div className="col-span-full">
+                  <div className="text-[0.775rem] text-muted-foreground">Expected Business in the Next Quarter</div>
+                  <div className="mt-[0.15rem] text-[0.875rem] font-semibold text-foreground">{item.expectedBusinessNextQuarter}</div>
+                </div>
+              )}
+
+              {Array.isArray(item.subcategoryBreakdown) && item.subcategoryBreakdown.length > 0 && (
+                <div className="col-span-full">
+                  <div className="text-[0.775rem] text-muted-foreground">Items in this request</div>
+                  <ul className="m-0 mt-[0.15rem] list-none p-0 text-[0.875rem] font-semibold text-foreground">
+                    {item.subcategoryBreakdown.map(row => (
+                      <li key={row.name} className="flex justify-between gap-4"><span>{row.name}</span><span className="font-[var(--font-mono)]">{Number(row.amount).toLocaleString('en-IN')}</span></li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </div>
 

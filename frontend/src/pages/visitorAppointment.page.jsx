@@ -31,10 +31,12 @@ export default function VisitorAppointmentPage({ user, onNavigate }) {
 
   const loginLocation = resolveUserLocation(sessionUser);
   const lockedWhomToMeet = resolveUserName(sessionUser);
-  const shouldSelectLocation = isGlobalLocation(loginLocation);
+  // Every employee chooses the office from a dropdown. Their own office is preselected.
+  const shouldSelectLocation = true;
+  const locationOptions = Array.from(new Set(['Pune', 'Bengaluru', ...(loginLocation && !isGlobalLocation(loginLocation) ? [loginLocation] : [])]));
 
   const [form, setForm] = useState({
-    location: shouldSelectLocation ? '' : loginLocation,
+    location: isGlobalLocation(loginLocation) ? '' : loginLocation,
     expectedDate: todayInputValue(),
     expectedTime: '',
     visitorName: '',
@@ -92,7 +94,7 @@ export default function VisitorAppointmentPage({ user, onNavigate }) {
             onClick={() => {
               setSubmitted(false);
               setForm({
-                  location: shouldSelectLocation ? '' : loginLocation,
+                  location: isGlobalLocation(loginLocation) ? '' : loginLocation,
                   expectedDate: todayInputValue(),
                   expectedTime: '',
                   visitorName: '',
@@ -153,8 +155,9 @@ export default function VisitorAppointmentPage({ user, onNavigate }) {
                 className={`${ACTIVE_FIELD_CLASS} ${errors.location ? ERROR_FIELD_CLASS : ''}`}
               >
                 <option value="">Select location</option>
-                <option value="Pune">Pune</option>
-                <option value="Bengaluru">Bengaluru</option>
+                {locationOptions.map((loc) => (
+                  <option key={loc} value={loc}>{loc}</option>
+                ))}
               </select>
             ) : (
               <input type="text" readOnly disabled value={form.location} placeholder="Location from login" className={READONLY_FIELD_CLASS} />

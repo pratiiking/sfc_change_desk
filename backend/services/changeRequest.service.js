@@ -28,6 +28,11 @@ import {
   sendManagerRejectionEmail
 } from './mail.service.js';
 import { enqueueNotification } from './notificationQueue.service.js';
+import { APPROVER_ROLE } from '../config/approvalMatrix.js';
+import {
+  buildChangeRequestContext, resolveChain, currentStep, isChainComplete, actorMatchesStep,
+  getStepApproverEmails, getNotifyEmails, actorCanDecideStep
+} from './approvalChain.service.js';
 import {
   serializeChangeRequest,
   serializeWorklistEntry
@@ -111,6 +116,12 @@ export const getFilteredChangeRequests = async ({
 
       // Rule: In My Worklist, users with assigned categories see requests belonging to their categories
       // Super Admin and Change Admin have organization-wide visibility across all categories
+      // Approval-matrix roles (IT Admin, Cost Approver, ...) see the requests whose chain names their role.
+      const matrixRoleId = Object.values(APPROVER_ROLE).includes(identity?.roleId) ? identity.roleId : null;
+      const matrixClause = matrixRoleId && /^[0-9a-f-]{36}$/i.test(matrixRoleId)
+        ? sequelize.literal(`"ChangeRequest"."approval_chain"::text LIKE '%${matrixRoleId}%'`)
+        : null;
+
       if (!organizationScope && !isSuperOrAdmin) {
         // category_role_assignments.user_id is a real INTEGER FK to
         // hot_desk_users.id -- any non-numeric candidate here (email,
@@ -164,12 +175,12 @@ export const getFilteredChangeRequests = async ({
           }
 
           if (categoryConditions.length > 0) {
-            andClauses.push({ [Op.or]: categoryConditions });
+            andClauses.push({ [Op.or]: matrixClause ? [...categoryConditions, matrixClause] : categoryConditions });
           } else {
-            andClauses.push({ id: 'NONE' });
+            andClauses.push(matrixClause || { id: 'NONE' });
           }
         } else {
-          andClauses.push({ id: 'NONE' });
+          andClauses.push(matrixClause || { id: 'NONE' });
         }
       }
     }
@@ -388,8 +399,12 @@ export const getFilteredChangeRequests = async ({
       const crManagerEmail = (cr.managerEmail || '').toLowerCase().trim();
       const isAssignedReportingManager = Boolean(actingUserEmail && crManagerEmail && actingUserEmail === crManagerEmail);
 
+      // Requests with an approval-matrix chain: the role of the step awaiting a decision acts.
+      const isChainStage2 = Boolean(cr.approvalChain) && !isStage1 && cr.status === 'Pending';
       const canAct = !isSelfRequest && (
-        isSuperOrAdmin
+        isChainStage2
+          ? actorMatchesStep(cr.approvalChain, cr.approvalStep, identityRes?.identity)
+          : isSuperOrAdmin
           ? (cr.status === 'Pending' || cr.status === 'Approved')
           : isStage1
             ? (isAssignedReportingManager && cr.status === 'Pending')
@@ -408,6 +423,9 @@ export const getFilteredChangeRequests = async ({
         rejectedComment: persisted.rejectedComment || serialized.rejectedComment,
         implementedComment: persisted.implementedComment || serialized.implementedComment,
         status: cr.status,
+        approvalChain: cr.approvalChain || null,
+        approvalStep: cr.approvalStep || 0,
+        currentApprover: cr.approvalChain && !isStage1 && cr.status === 'Pending' ? (currentStep(cr.approvalChain, cr.approvalStep)?.roleLabel || null) : null,
         myDecision,
         decidedBy,
         decidedByEmail,
@@ -441,7 +459,7 @@ export const getFilteredChangeRequests = async ({
   if (isWorklist && actingUserId) {
     const allWorklistRows = await ChangeRequest.findAll({
       where: baseWhere,
-      attributes: ['id', 'status', 'approvalStage', 'category', 'employeeId', 'managerId'],
+      attributes: ['id', 'status', 'approvalStage', 'approvalChain', 'approvalStep', 'category', 'employeeId', 'managerId'],
       raw: true
     });
 
@@ -476,8 +494,11 @@ export const getFilteredChangeRequests = async ({
       const crManagerEmail = (managerEmailByManagerId.get(cr.managerId) || '').toLowerCase().trim();
       const isAssignedReportingManager = Boolean(actingUserEmail && crManagerEmail && actingUserEmail === crManagerEmail);
 
+      const isChainStage2 = Boolean(cr.approvalChain) && !isStage1 && cr.status === 'Pending';
       const canAct = !isSelfRequest && (
-        isSuperOrAdmin
+        isChainStage2
+          ? actorMatchesStep(cr.approvalChain, cr.approvalStep, identityRes?.identity)
+          : isSuperOrAdmin
           ? (cr.status === 'Pending' || cr.status === 'Approved')
           : isStage1
             ? (isAssignedReportingManager && cr.status === 'Pending')
@@ -581,7 +602,25 @@ const resolveCategoryIdForRequest = async (changeRequest, tx) => {
   return null;
 };
 
+// Resolves and stores the approval-matrix chain for a request. Returns the chain, or null
+// when the matrix has no rule for this category (the legacy Change Manager flow then applies).
+const applyApprovalChain = async (changeRequest, tx) => {
+  const ctx = buildChangeRequestContext({
+    category: changeRequest.category,
+    subCategory: changeRequest.subCategory,
+    actionRequired: changeRequest.customFieldValues?.actionRequired || '',
+    customFieldValues: changeRequest.customFieldValues || {}
+  });
+  const chain = resolveChain('cr', ctx);
+  changeRequest.approvalChain = chain;
+  changeRequest.approvalStep = 0;
+  await changeRequest.save({ transaction: tx });
+  return chain;
+};
+
 const createApprovalSnapshot = async (changeRequest, tx) => {
+  // Matrix requests record each step's decision as it happens, so no voter roster is pre-seeded.
+  if (await applyApprovalChain(changeRequest, tx)) return;
   const categoryId = await resolveCategoryIdForRequest(changeRequest, tx);
   const voters = await getVotersForCategory(categoryId, tx);
   if (voters.length > 0) {
@@ -1208,8 +1247,11 @@ export const applyWorklistActionService = async ({ id, action, rejectionReason =
           err.statusCode = 409;
           throw err;
         }
-        cr.status = 'Pending';
-        cr.approvalStage = APPROVAL_STAGE.STAGE_2_REVIEW;
+        // Matrix: a request whose chain has no steps is fully approved by the manager.
+        const managerApprovalIsFinal = Boolean(cr.approvalChain) && isChainComplete(cr.approvalChain, 0);
+        cr.status = managerApprovalIsFinal ? 'Approved' : 'Pending';
+        cr.approvalStage = managerApprovalIsFinal ? APPROVAL_STAGE.COMPLETED : APPROVAL_STAGE.STAGE_2_REVIEW;
+        cr.approvalStep = 0;
         const existingComments = Array.isArray(cr.comments) ? [...cr.comments] : [];
         existingComments.push({
           id: `cmt-${Date.now()}`,
@@ -1237,9 +1279,36 @@ export const applyWorklistActionService = async ({ id, action, rejectionReason =
         }, tx);
       });
 
-      // Advance to Stage 2: Notify Change Managers / Admins
+      const stage1Chain = targetCR.approvalChain || null;
+      if (stage1Chain && isChainComplete(stage1Chain, 0)) {
+        // Fully approved by the manager: tell the requester, the implementers and the matrix notify roles.
+        ChangeRequest.findByPk(id, { include: CR_INCLUDE }).then(async (updatedCR) => {
+          if (!updatedCR) return;
+          const serialized = serializeChangeRequest(updatedCR);
+          const [implementerEmails, notifyEmails] = await Promise.all([
+            getImplementerEmails(serialized.categoryId || serialized.category),
+            getNotifyEmails(stage1Chain)
+          ]);
+          await sendChangeRequestApprovedEmail({
+            cr: serialized,
+            requesterName: serialized.employeeName || serialized.requester,
+            requesterEmail: serialized.employeeEmail || serialized.requesterEmail,
+            approverName: actorName,
+            approverEmail: identity?.email,
+            approvalComment: actionComment,
+            implementerEmails: Array.from(new Set([...(implementerEmails || []), ...notifyEmails])),
+            managerEmail: serialized.managerEmail
+          });
+        }).catch((err) => console.error('[mail] manager-final approval notification failed:', err.message));
+        return { id, action: 'approve', status: 'Approved', approvalStage: APPROVAL_STAGE.COMPLETED, comment: actionComment };
+      }
+
+      // Advance to Stage 2: Notify the first matrix approver, or the Change Managers / Admins
       const categoryTarget = targetCR.categoryId || targetCR.category;
-      getApproverEmails(categoryTarget).then(async (approverEmails) => {
+      (stage1Chain
+        ? getStepApproverEmails(currentStep(stage1Chain, 0), targetCR.category)
+        : getApproverEmails(categoryTarget)
+      ).then(async (approverEmails) => {
         const updatedCR = await ChangeRequest.findByPk(id, { include: CR_INCLUDE });
         const serialized = serializeChangeRequest(updatedCR);
         await sendChangeRequestCreatedEmail({
@@ -1253,14 +1322,78 @@ export const applyWorklistActionService = async ({ id, action, rejectionReason =
     }
   }
 
+  // Stage 2. A request with an approval-matrix chain is decided by the role of the step
+  // awaiting a decision; older requests have no chain and use the Change Manager rules below.
+  const approvalChain = targetCR.approvalChain || null;
+  if (approvalChain) {
+    if (!identity || !(await actorCanDecideStep(approvalChain, targetCR.approvalStep, identity, targetCR.category))) {
+      const waiting = currentStep(approvalChain, targetCR.approvalStep);
+      const err = new Error(`Unauthorized: this request is waiting for ${waiting ? waiting.roleLabel : 'an approver'}.`);
+      err.statusCode = 403;
+      throw err;
+    }
+
+    const nextStep = (targetCR.approvalStep || 0) + 1;
+    if (action === 'approve' && !isChainComplete(approvalChain, nextStep)) {
+      const stepEmpId = identity?.employeeBusinessId || null;
+      await sequelize.transaction(async (t) => {
+        const cr = await ChangeRequest.findByPk(id, { transaction: t, lock: t.LOCK?.UPDATE });
+        if (cr.status !== 'Pending' || cr.approvalStep !== targetCR.approvalStep) {
+          const err = new Error('This step has already been decided by another approver.');
+          err.statusCode = 409;
+          throw err;
+        }
+        cr.approvalStep = nextStep;
+        const existingComments = Array.isArray(cr.comments) ? [...cr.comments] : [];
+        existingComments.push({
+          id: `cmt-${Date.now()}`,
+          authorName: actorName,
+          authorRole: actorRoleName,
+          text: actionComment,
+          action: `Approved (step ${nextStep} of ${approvalChain.steps.length})`,
+          createdAt: new Date().toISOString()
+        });
+        cr.comments = existingComments;
+        const custom = cr.customFieldValues && typeof cr.customFieldValues === 'object' ? { ...cr.customFieldValues } : {};
+        custom.comments = existingComments;
+        cr.customFieldValues = custom;
+        if (typeof cr.changed === 'function') cr.changed('customFieldValues', true);
+        await cr.save({ transaction: t });
+        if (stepEmpId) {
+          await ChangeRequestApproval.create(
+            { changeRequestId: id, approverId: stepEmpId, decisionId: APPROVAL_DECISION_ID.APPROVED, decidedAt: new Date() },
+            { transaction: t }
+          );
+        }
+        await addAuditLog({
+          actorId: stepEmpId,
+          action: 'CR Step Approved',
+          ref: id,
+          detail: `${actorRoleName} ${actorName} approved step ${nextStep} of ${approvalChain.steps.length} for ${id}. Comment: ${actionComment}`
+        }, t);
+      });
+
+      getStepApproverEmails(currentStep(approvalChain, nextStep), targetCR.category).then(async (approverEmails) => {
+        const updatedCR = await ChangeRequest.findByPk(id, { include: CR_INCLUDE });
+        await sendChangeRequestCreatedEmail({
+          cr: serializeChangeRequest(updatedCR),
+          requesterName: updatedCR.employeeName,
+          approverEmails
+        });
+      }).catch((err) => console.error('[mail] next-step approver notification failed:', err.message));
+
+      return { id, action: 'approve', status: 'Pending', approvalStage: APPROVAL_STAGE.STAGE_2_REVIEW, approvalStep: nextStep, comment: actionComment };
+    }
+  }
+
   // Stage 2: Change Manager / Admin Review
-  if (!isAdminOrSuperAdmin && !isChangeManager) {
+  if (!approvalChain && !isAdminOrSuperAdmin && !isChangeManager) {
     const err = new Error('Unauthorized: Only authorized Change Desk Admins or Change Managers can decide Stage 2.');
     err.statusCode = 403;
     throw err;
   }
 
-  if (isChangeManager && !isAdminOrSuperAdmin) {
+  if (!approvalChain && isChangeManager && !isAdminOrSuperAdmin) {
     let cmAssignedIds = cmAssignedCategoryIds;
     if (!cmAssignedIds || cmAssignedIds.length === 0) {
       // Same INTEGER-column constraint as the userAliases lookup above --
@@ -1400,7 +1533,10 @@ export const applyWorklistActionService = async ({ id, action, rejectionReason =
 
       if (decision === 'Approved') {
         const categoryTarget = serialized.categoryId || serialized.category;
-        const implementerEmails = await getImplementerEmails(categoryTarget);
+        const implementerEmailsBase = await getImplementerEmails(categoryTarget);
+        // Matrix notify roles (for example IT Admin) are told alongside the implementers.
+        const matrixNotify = approvalChain ? await getNotifyEmails(approvalChain) : [];
+        const implementerEmails = Array.from(new Set([...(implementerEmailsBase || []), ...matrixNotify]));
 
         await sendChangeRequestApprovedEmail({
           cr: serialized,

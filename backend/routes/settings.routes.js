@@ -11,7 +11,9 @@ import {
   getChangeManagerCategories,
   updateChangeManagerCategories,
   getChangeImplementerCategories,
-  updateChangeImplementerCategories
+  updateChangeImplementerCategories,
+  getCostApproverCategories,
+  updateCostApproverCategories
 } from '../controllers/settings.controller.js';
 import { requirePermission } from '../middlewares/auth.middleware.js';
 
@@ -31,5 +33,8 @@ router.put('/settings/change-manager-categories/:userId', requirePermission('set
 
 router.get('/settings/change-implementer-categories/:userId', requirePermission('settings.users.manage'), getChangeImplementerCategories);
 router.put('/settings/change-implementer-categories/:userId', requirePermission('settings.users.manage'), updateChangeImplementerCategories);
+
+router.get('/settings/cost-approver-categories/:userId', requirePermission('settings.users.manage'), getCostApproverCategories);
+router.put('/settings/cost-approver-categories/:userId', requirePermission('settings.users.manage'), updateCostApproverCategories);
 
 export default router;

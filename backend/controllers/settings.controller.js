@@ -11,7 +11,10 @@ import {
   getChangeManagerCategoriesService,
   updateChangeManagerCategoriesService,
   getChangeImplementerCategoriesService,
-  updateChangeImplementerCategoriesService
+  updateChangeImplementerCategoriesService,
+  getCostApproverCategoriesService,
+  updateCostApproverCategoriesService,
+  COST_APPROVER_CATEGORY_OPTIONS
 } from '../services/dashboard.service.js';
 
 export const getSettingsUsers = asyncHandler(async (req, res) => {
@@ -162,4 +165,14 @@ export const updateChangeImplementerCategories = asyncHandler(async (req, res) =
   const { categoryIds } = req.body;
   const data = await updateChangeImplementerCategoriesService(userId, categoryIds || []);
   res.json({ success: true, message: 'Change implementer categories updated successfully', data });
+});
+
+export const getCostApproverCategories = asyncHandler(async (req, res) => {
+  const data = await getCostApproverCategoriesService(req.params.userId);
+  res.json({ success: true, count: data.length, data, options: COST_APPROVER_CATEGORY_OPTIONS });
+});
+
+export const updateCostApproverCategories = asyncHandler(async (req, res) => {
+  const data = await updateCostApproverCategoriesService(req.params.userId, req.body?.categories || []);
+  res.json({ success: true, message: 'Cost approver categories updated successfully', data });
 });

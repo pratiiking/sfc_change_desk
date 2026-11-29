@@ -59,14 +59,18 @@ any role mutation.
 ## 2. Role hierarchy (`hot_desk_roles.rank`)
 
 ```
-1  Super Admin        — bypasses every per-module check, full access everywhere
-2  Board               — full access to Change Request + Pre-Spend + Travel (read/approve), not an admin
-3  Admin               — genuinely distinct from Change Desk Admin; scoped to Change Request module only
-4  Change Desk Admin, Pre-Spend Admin, Travel Desk Admin  — one module each, same rank (siblings)
-5  Change Manager      — Change Request module, Stage-2 approver, scoped to assigned categories
-6  Change Implementer  — Change Request module, post-approval implementer, scoped to assigned categories
+1  Super Admin        — bypasses every per-module check, full access everywhere (can grant Super Admin)
+2  Board               — Change Request (Scrap approvals) + Pre-Spend + Travel (read/approve), not an admin
+3  Change Desk Admin, Pre-Spend Admin, Travel Desk Manager  — one module each, same rank (siblings)
+4  Travel Desk Admin   — approves travel requests that need a second approval (approval matrix)
+5  Cost Approver, IT Admin, SOC Manager, IT Security Approver, Change Manager, Change Implementer
+6  Finance             — notified of approved Marketing & Event spend, view only
 7  Requester           — baseline, own requests only
 ```
+
+The plain **Admin** role was retired by migration 050 (deleted only if nobody still holds it).
+**Travel Desk Manager** is the old Travel Desk Admin role (same id), renamed: it receives approved travel
+requests and books them. The new **Travel Desk Admin** is the travel approver.
 
 **Rank governs who can manage whom**, enforced in `services/userManagement.service.js`:
 - `assertCanManage(actorRank, targetRank)` — you can only modify/delete an account whose *current*
@@ -122,6 +126,66 @@ Pre-Spend and Travel use a different pattern for the same concept: `approval_his
 the request row itself) instead of a normalized child table. This inconsistency across the three
 modules is known and unresolved — normalizing Pre-Spend/Travel onto the same `*_approvals` child-table
 pattern as Change Request would be the "proper" fix, but is a real migration, not a quick change.
+
+## 3b. Approval matrix (replaces the fixed second stage)
+
+Source of truth: `docs/Approval_Matrix.xlsx`, encoded as rules in `backend/config/approvalMatrix.js`.
+A rule is `{ module, category, sub, when?, approvers[], notify[] }`. The reporting manager always approves
+first; `approvers` are the roles that approve after the manager, in order (0 to 3 steps). An empty list
+means the manager's approval completes the request.
+
+- **Resolution** (`services/approvalChain.core.js`, pure logic, no DB): build a context from the request
+  (travel: mode, flight scope, days before travel, cab type, passengers, train class; pre-spend: category
+  and sub categories; change request: catalog category/sub category/action) and pick the most specific
+  matching rule. `resolveMergedChain` handles several sub categories on one Pre-Spend request by
+  combining their chains (every role any of them needs, in first-appearance order).
+- **Frozen chain:** the result is stored on the request (`approval_chain` JSONB, `approval_step`
+  smallint = steps already approved) when it is submitted, so later rule edits do not change requests in
+  flight. Requests with `approval_chain IS NULL` (created before migration 050, or in a category with no
+  rule) keep the legacy two-stage flow.
+- **Deciding a step** (`services/approvalChain.service.js`): the actor must hold the role of the step
+  awaiting a decision (Super Admin always may). A Cost Approver with rows in `cost_approver_categories`
+  only decides those categories; with none, all categories. Anyone holding the role may decide
+  (first decision wins); nobody may decide their own request.
+- **Ledgers:** `travel_approvals` / `pre_spend_approvals` record `step_index`; Change Request step
+  decisions go in `change_request_approvals` and the comment thread.
+- **Notifications:** the first step's holders are emailed when the manager approves, the next step's
+  holders after each step, and the rule's `notify` roles (Travel Desk Manager, Finance, IT Admin) when the
+  request is fully approved.
+- **Worklists:** `canAct` and `actionableCount` follow the chain. Change Request worklist visibility for
+  matrix roles (IT Admin etc.) comes from `approval_chain` naming their role, not from category
+  assignment. Rows expose `currentApprover` ("Waiting for Cost Approver (step 1 of 2)").
+- **Change Request mapping:** the catalog's names are not all the matrix's names, so
+  `buildChangeRequestContext` maps them. IT Asset is decided by the sub category name or the action chosen
+  (procure, replace, repair, dispose/scrap, licence, software install, otherwise *Other IT Asset*). Physical
+  Access reads the **Access Area** dropdown (SOC / Private SOC / Other gates; older requests fall back to
+  scanning the access fields). Migration 051 renamed *Office 365 & Collaboration* to *O365* and merged
+  *Server & Infra* into *Network, Server & IT*.
+
+Rules that are **not in the sheet** (added so nothing falls back to the old flow; confirm with the business):
+Other Emergency Expenses = Cost Approver then Board; Security Tools & Policies and Other Access Requests =
+IT Security Approver (IT Admin notified); IT Asset software licence = Cost Approver; software install,
+hardware allotment/return and other IT Asset = IT Admin; local and airport cabs follow the same cab rules as
+inter-city cabs. Requests created before migration 050 have no stored chain and keep the old two-stage flow.
+
+**Booked step (Travel).** After a travel request is fully approved (status `Approved`) the **Travel Desk
+Manager** (or Super Admin) marks it `Booked` with the `book` action on `POST /travel-desk/action`; a booking
+reference is mandatory and is stored in `booking_details.booking` (reference, bookedBy, bookedAt), audit-logged
+and emailed to the traveller. Nobody can book their own request, and a Booked request cannot be decided again.
+Worklist rows carry `canBook`, and the Travel Desk Manager's count includes approved requests awaiting booking.
+`Booked` is counted under the Approved tab.
+
+**Multi-item events (Pre-Spend).** Marketing & Event can select several sub categories in one request. It is
+still one request with one combined chain; `subcategory_breakdown` optionally holds an amount per selected item
+for approvers (invalid or unselected rows are dropped).
+
+**Super Admin.** A Super Admin may grant Super Admin (`assertCanGrant` exception); no other role can, and
+Super Admin still cannot modify or remove another Super Admin.
+
+Assumptions baked into the rules (confirm with the business): "Rajeshwar" is the **IT Security Approver**
+role; domestic flights 7 or more days out go to the Travel Desk Admin (under 7 to the Board); an SUV with 3+
+passengers and a sedan with 2+ need no second approval; Premium/Business class flights no longer force Board
+approval (the matrix has no class rule); every cab type follows the cab rules.
 
 ## 4. `hot_desk_roles.permissions` — real on the backend, not yet on the frontend
 

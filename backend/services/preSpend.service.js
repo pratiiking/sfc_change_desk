@@ -1,8 +1,9 @@
 import { Op, fn, col } from 'sequelize';
-import { APPROVAL_STAGE, isManagerReviewStage, isStage2ReviewStage, initialApprovalState } from '../config/approvalWorkflow.js';
+import { APPROVAL_STAGE, isManagerReviewStage, isStage2ReviewStage, initialApprovalState, storableDeciderRoleId } from '../config/approvalWorkflow.js';
 import { PreSpendRequest } from '../models/PreSpendRequest.js';
-import { PreSpendVendorQuote, PreSpendApproval, Role, ApprovalDecision, ApprovalStage, APPROVAL_DECISION_ID, APPROVAL_STAGE_ID } from '../models/index.js';
+import { PreSpendVendorQuote, PreSpendApproval, CostApproverCategory, Role, ApprovalDecision, ApprovalStage, APPROVAL_DECISION_ID, APPROVAL_STAGE_ID } from '../models/index.js';
 import { Employee } from '../models/Employee.js';
+import { ROLE } from '../config/constants.js';
 import { sequelize, getNextRequestCode } from '../config/database.js';
 import { getBoardMemberEmails, getPreSpendAdminEmails } from './userManagement.service.js';
 import {
@@ -14,6 +15,10 @@ import { enqueueNotification } from './notificationQueue.service.js';
 import { buildDateFilterClause } from '../utils/dateFilterUtils.js';
 import { uploadBase64ToAzureBlob } from '../utils/blobStorage.util.js';
 import { addAuditLog } from './auditLog.service.js';
+import {
+  buildPreSpendContexts, resolveMergedChain, currentStep, isChainComplete,
+  getStepApproverEmails, getNotifyEmails, actorCanDecideStep, actorMatchesStep
+} from './approvalChain.service.js';
 
 export const generatePreSpendCode = async (_tx = null) => {
   return await getNextRequestCode('PS', _tx);
@@ -31,6 +36,15 @@ const resolveEmployeeIdByEmail = async (email) => {
     attributes: ['empId']
   });
   return emp?.empId || null;
+};
+
+// Optional per-item amounts for a multi-item request. Keeps only selected sub categories with a positive number.
+const normalizeBreakdown = (raw, selected = []) => {
+  if (!Array.isArray(raw)) return null;
+  const rows = raw
+    .map((r) => ({ name: String(r?.name || '').trim(), amount: Number(r?.amount) }))
+    .filter((r) => r.name && selected.includes(r.name) && Number.isFinite(r.amount) && r.amount > 0);
+  return rows.length ? rows : null;
 };
 
 export const createPreSpendService = async (data, user) => {
@@ -104,12 +118,22 @@ export const createPreSpendService = async (data, user) => {
     );
   }
 
+  // Approval matrix: who approves after the manager. null (no matrix rule) keeps the legacy flow.
+  const subcategoryList = Array.isArray(data.subcategories) && data.subcategories.length
+    ? data.subcategories.map((x) => String(x).trim()).filter(Boolean)
+    : (data.subcategory ? [String(data.subcategory).trim()] : []);
+  const approvalChain = resolveMergedChain('prespend', buildPreSpendContexts({ ...data, subcategories: subcategoryList }));
+
   const created = await PreSpendRequest.create({
     requestCode,
     employeeId,
     managerId: validManagerId,
+    approvalChain,
+    approvalStep: 0,
+    expectedBusinessNextQuarter: data.expectedBusinessNextQuarter || data.expectedBusiness || null,
+    subcategoryBreakdown: normalizeBreakdown(data.subcategoryBreakdown, subcategoryList),
     category: data.category || 'General',
-    subcategory: data.subcategory || '',
+    subcategory: subcategoryList.join(', '),
     itemDescription: data.buying || data.itemDescription || '',
     estimatedAmount: Number(data.amount || data.estimatedAmount || data.vendors?.[0]?.amount || 0),
     neededByDate: data.neededBy || data.neededByDate || null,
@@ -179,6 +203,17 @@ export const getPreSpendRequestsService = async ({ user, userId, isWorklist = fa
   const userPermissions = Array.isArray(user?.permissions) ? user.permissions : [];
   const canDecidePreSpendStage1 = userPermissions.includes('preSpend.stage1.decide');
   const canDecidePreSpendStage2 = userPermissions.includes('preSpend.stage2.decide');
+
+  // A Cost Approver with category assignments only decides those categories.
+  let myCostCategories = null;
+  if (user?.roleId === ROLE.COST_APPROVER && Number.isInteger(Number(user?.userKey ?? user?.id))) {
+    const rows = await CostApproverCategory.findAll({ where: { userId: Number(user.userKey ?? user.id) }, raw: true });
+    if (rows.length > 0) myCostCategories = rows.map((x) => String(x.category).trim().toLowerCase());
+  }
+  const canDecideChainStep = (r) =>
+    actorMatchesStep(r.approvalChain, r.approvalStep, user) &&
+    (currentStep(r.approvalChain, r.approvalStep)?.roleId !== ROLE.COST_APPROVER ||
+      !myCostCategories || myCostCategories.includes(String(r.category || '').trim().toLowerCase()));
 
   // 1. My Dashboard View (not worklist and not organization scope): Only requests raised by the logged-in user
   if (!isWorklist && !isOrgView && currentUserId) {
@@ -337,12 +372,19 @@ export const getPreSpendRequestsService = async ({ user, userId, isWorklist = fa
     const canAct = isWorklist && isPendingItem && !isSelfItem && (
       isStage1Item
         ? (isAssignedManager || canDecidePreSpendStage1)
-        : canDecidePreSpendStage2
+        : r.approvalChain
+          ? canDecideChainStep(r)
+          : canDecidePreSpendStage2
     );
 
     return {
       id: r.id,
       canAct,
+      approvalChain: r.approvalChain || null,
+      approvalStep: r.approvalStep || 0,
+      currentApprover: r.approvalChain && !isStage1Item ? (currentStep(r.approvalChain, r.approvalStep)?.roleLabel || null) : null,
+      expectedBusinessNextQuarter: r.expectedBusinessNextQuarter || null,
+      subcategoryBreakdown: r.subcategoryBreakdown || null,
       requestCode: r.requestCode,
       category: r.category,
       subcategory: r.subcategory,
@@ -416,7 +458,14 @@ export const getPreSpendRequestsService = async ({ user, userId, isWorklist = fa
     if (userPermissions.includes('preSpend.worklist.view')) {
       const actionableWhere = { status: { [Op.iLike]: '%Pending%' } };
       if (exclusions.length > 0) actionableWhere[Op.and] = exclusions;
-      actionableCount = await PreSpendRequest.count({ where: actionableWhere });
+      // Requests with a matrix chain count only for the role of the step awaiting a decision.
+      const pendingRows = await PreSpendRequest.findAll({
+        where: actionableWhere,
+        attributes: ['approvalStage', 'approvalChain', 'approvalStep', 'category']
+      });
+      actionableCount = pendingRows.filter((r) =>
+        isManagerReviewStage(r.approvalStage) || !r.approvalChain || canDecideChainStep(r)
+      ).length;
     } else if (currentUserEmail) {
       // Line manager pending stage 1 reviews
       const actionableWhere = {
@@ -526,6 +575,67 @@ const handlePreSpendActionWithinTransaction = async ({ id, action, actionComment
     throw err;
   }
 
+  const deciderRoleLabel = actor?.role || actor?.roleName || 'Approver';
+  const approvalChain = req.approvalChain || null;
+
+  // Writes the final decision (approved or rejected), the ledger row, the audit log and the notices.
+  const finishRequest = async ({ stageId, stepIndex, finalAction }) => {
+    const newStatus = finalAction === 'approve' ? 'Approved' : 'Rejected';
+
+    req.status = newStatus;
+    req.approvalStage = finalAction === 'approve' ? APPROVAL_STAGE.COMPLETED : APPROVAL_STAGE.REJECTED;
+    await req.save({ transaction });
+
+    await PreSpendApproval.create({
+      preSpendRequestId: req.id,
+      stageId,
+      stepIndex,
+      deciderId: deciderEmployeeId,
+      deciderRoleId: storableDeciderRoleId(actor?.roleId),
+      decisionId: finalAction === 'approve' ? APPROVAL_DECISION_ID.APPROVED : APPROVAL_DECISION_ID.REJECTED,
+      comment: actionComment,
+      decidedAt: new Date()
+    }, { transaction });
+
+    await addAuditLog({
+      actorId: deciderEmployeeId,
+      action: finalAction === 'approve' ? `Approved Pre-Spend (${deciderRoleLabel})` : `Rejected Pre-Spend (${deciderRoleLabel})`,
+      ref: req.requestCode,
+      detail: `${deciderRoleLabel} ${finalAction === 'approve' ? 'approved' : 'rejected'} Pre-Spend requisition ${req.requestCode}: "${actionComment || 'No comment'}"`
+    }, transaction);
+
+    // Notify Requester, Pre-Spend Admin, and Finance (FINANCE_NOTIFICATION_EMAIL if set)
+    Promise.all([
+      approvalChain ? Promise.resolve([]) : getPreSpendAdminEmails(),
+      // Matrix notification, for example Finance for Marketing & Event.
+      approvalChain && finalAction === 'approve' ? getNotifyEmails(approvalChain) : Promise.resolve([])
+    ]).then(([adminEmails, notifyEmails]) => {
+      const financeEmail = !approvalChain && process.env.FINANCE_NOTIFICATION_EMAIL ? [process.env.FINANCE_NOTIFICATION_EMAIL] : [];
+      if (!approvalChain && !process.env.FINANCE_NOTIFICATION_EMAIL) {
+        console.warn('[mail] FINANCE_NOTIFICATION_EMAIL is unset in backend environment. Continuing without finance copy.');
+      }
+      const ccRecipients = Array.from(new Set([...adminEmails, ...financeEmail, ...notifyEmails])).filter(Boolean);
+
+      sendPreSpendDecisionEmail({
+        preSpend: {
+          ...(req.toJSON ? req.toJSON() : req),
+          requesterEmail: reqEmployeeRecord?.email || null,
+          requesterName: reqEmployeeRecord?.name || null,
+          managerEmail: reqManagerRecord?.email || null,
+          managerName: reqManagerRecord?.name || null
+        },
+        action: finalAction,
+        comment: actionComment,
+        deciderName: actor?.displayName || actor?.name || actor?.email || deciderRoleLabel,
+        deciderRole: deciderRoleLabel,
+        cc: ccRecipients
+      }).catch((err) => console.error('[mail] pre-spend decision email failed:', err.message));
+    }).catch((err) => console.error('[mail] Stage 2 decision notify error:', err.message));
+
+    return req;
+
+  };
+
   const isStage1 = isManagerReviewStage(req.approvalStage);
   const isStage2 = isStage2ReviewStage(req.approvalStage, req.status, 'Pending Approval');
 
@@ -549,7 +659,7 @@ const handlePreSpendActionWithinTransaction = async ({ id, action, actionComment
         preSpendRequestId: req.id,
         stageId: APPROVAL_STAGE_ID.MANAGER_REVIEW,
         deciderId: deciderEmployeeId,
-        deciderRoleId: actor?.roleId || null,
+        deciderRoleId: storableDeciderRoleId(actor?.roleId),
         decisionId: APPROVAL_DECISION_ID.REJECTED,
         comment: actionComment,
         decidedAt: new Date()
@@ -576,16 +686,22 @@ const handlePreSpendActionWithinTransaction = async ({ id, action, actionComment
       return req;
     }
 
+    if (action === 'approve' && approvalChain && isChainComplete(approvalChain, 0)) {
+      // Matrix: the manager's approval is the only one this request needs.
+      return finishRequest({ stageId: APPROVAL_STAGE_ID.MANAGER_REVIEW, stepIndex: null, finalAction: 'approve' });
+    }
+
     if (action === 'approve') {
       req.status = 'Pending Approval';
       req.approvalStage = APPROVAL_STAGE.STAGE_2_REVIEW;
+      req.approvalStep = 0;
       await req.save({ transaction });
 
       await PreSpendApproval.create({
         preSpendRequestId: req.id,
         stageId: APPROVAL_STAGE_ID.MANAGER_REVIEW,
         deciderId: deciderEmployeeId,
-        deciderRoleId: actor?.roleId || null,
+        deciderRoleId: storableDeciderRoleId(actor?.roleId),
         decisionId: APPROVAL_DECISION_ID.APPROVED,
         comment: actionComment,
         decidedAt: new Date()
@@ -600,10 +716,10 @@ const handlePreSpendActionWithinTransaction = async ({ id, action, actionComment
 
       // Notify Board members (Stage 2 approvers) & send view-only copy to Pre-Spend Admin
       Promise.all([
-        getBoardMemberEmails(),
+        approvalChain ? getStepApproverEmails(currentStep(approvalChain, 0), req.category) : getBoardMemberEmails(),
         getPreSpendAdminEmails()
       ]).then(([boardEmails, adminEmails]) => {
-        const approverEmails = boardEmails.length ? boardEmails : adminEmails;
+        const approverEmails = approvalChain ? boardEmails : (boardEmails.length ? boardEmails : adminEmails);
         sendPreSpendCreatedEmail({
           preSpend: req.toJSON ? req.toJSON() : req,
           requesterName: reqEmployeeRecord?.name || null,
@@ -614,6 +730,48 @@ const handlePreSpendActionWithinTransaction = async ({ id, action, actionComment
 
       return req;
     }
+  }
+
+  // Stage 2. With an approval-matrix chain, the step's role decides. Requests created
+  // before the matrix have no chain and use the permission checks below.
+  if (approvalChain) {
+    if (!(await actorCanDecideStep(approvalChain, req.approvalStep, actor, req.category))) {
+      const step = currentStep(approvalChain, req.approvalStep);
+      const err = new Error(`Unauthorized: this pre-spend requisition is waiting for ${step ? step.roleLabel : 'an approver'}.`);
+      err.statusCode = 403;
+      throw err;
+    }
+    const stepIndex = req.approvalStep + 1;
+    if (action === 'approve' && !isChainComplete(approvalChain, stepIndex)) {
+      req.approvalStep = stepIndex;
+      await req.save({ transaction });
+      await PreSpendApproval.create({
+        preSpendRequestId: req.id,
+        stageId: APPROVAL_STAGE_ID.STAGE_2_REVIEW,
+        stepIndex,
+        deciderId: deciderEmployeeId,
+        deciderRoleId: storableDeciderRoleId(actor?.roleId),
+        decisionId: APPROVAL_DECISION_ID.APPROVED,
+        comment: actionComment,
+        decidedAt: new Date()
+      }, { transaction });
+      await addAuditLog({
+        actorId: deciderEmployeeId,
+        action: `Approved Pre-Spend (${deciderRoleLabel})`,
+        ref: req.requestCode,
+        detail: `${deciderRoleLabel} approved step ${stepIndex} of ${approvalChain.steps.length} for Pre-Spend requisition ${req.requestCode}.`
+      }, transaction);
+      getStepApproverEmails(currentStep(approvalChain, stepIndex), req.category).then((approverEmails) => {
+        sendPreSpendCreatedEmail({
+          preSpend: req.toJSON ? req.toJSON() : req,
+          requesterName: reqEmployeeRecord?.name || null,
+          requesterEmail: reqEmployeeRecord?.email || null,
+          approverEmails
+        });
+      }).catch((err) => console.error('[mail] pre-spend next-step notify failed:', err.message));
+      return req;
+    }
+    return finishRequest({ stageId: APPROVAL_STAGE_ID.STAGE_2_REVIEW, stepIndex, finalAction: action });
   }
 
   // Stage 2: anyone holding preSpend.stage2.decide (Board, Admin, Super Admin).
@@ -629,57 +787,7 @@ const handlePreSpendActionWithinTransaction = async ({ id, action, actionComment
     throw err;
   }
 
-  const deciderRoleLabel = actor?.role || actor?.roleName || 'Approver';
-  const newStatus = action === 'approve' ? 'Approved' : 'Rejected';
-
-  req.status = newStatus;
-  req.approvalStage = action === 'approve' ? APPROVAL_STAGE.COMPLETED : APPROVAL_STAGE.REJECTED;
-  await req.save({ transaction });
-
-  await PreSpendApproval.create({
-    preSpendRequestId: req.id,
-    stageId: APPROVAL_STAGE_ID.STAGE_2_REVIEW,
-    deciderId: deciderEmployeeId,
-    deciderRoleId: actor?.roleId || null,
-    decisionId: action === 'approve' ? APPROVAL_DECISION_ID.APPROVED : APPROVAL_DECISION_ID.REJECTED,
-    comment: actionComment,
-    decidedAt: new Date()
-  }, { transaction });
-
-  await addAuditLog({
-    actorId: deciderEmployeeId,
-    action: action === 'approve' ? 'Approved Pre-Spend (Board)' : 'Rejected Pre-Spend (Board)',
-    ref: req.requestCode,
-    detail: `${deciderRoleLabel} ${action === 'approve' ? 'approved' : 'rejected'} Pre-Spend requisition ${req.requestCode}: "${actionComment || 'No comment'}"`
-  }, transaction);
-
-  // Notify Requester, Pre-Spend Admin, and Finance (FINANCE_NOTIFICATION_EMAIL if set)
-  Promise.all([
-    getPreSpendAdminEmails()
-  ]).then(([adminEmails]) => {
-    const financeEmail = process.env.FINANCE_NOTIFICATION_EMAIL ? [process.env.FINANCE_NOTIFICATION_EMAIL] : [];
-    if (!process.env.FINANCE_NOTIFICATION_EMAIL) {
-      console.warn('[mail] FINANCE_NOTIFICATION_EMAIL is unset in backend environment. Continuing without finance copy.');
-    }
-    const ccRecipients = Array.from(new Set([...adminEmails, ...financeEmail])).filter(Boolean);
-
-    sendPreSpendDecisionEmail({
-      preSpend: {
-        ...(req.toJSON ? req.toJSON() : req),
-        requesterEmail: reqEmployeeRecord?.email || null,
-        requesterName: reqEmployeeRecord?.name || null,
-        managerEmail: reqManagerRecord?.email || null,
-        managerName: reqManagerRecord?.name || null
-      },
-      action,
-      comment: actionComment,
-      deciderName: actor?.displayName || actor?.name || actor?.email || deciderRoleLabel,
-      deciderRole: deciderRoleLabel,
-      cc: ccRecipients
-    }).catch((err) => console.error('[mail] pre-spend decision email failed:', err.message));
-  }).catch((err) => console.error('[mail] Stage 2 decision notify error:', err.message));
-
-  return req;
+  return finishRequest({ stageId: APPROVAL_STAGE_ID.STAGE_2_REVIEW, stepIndex: null, finalAction: action });
 };
 
 export const getPastVendorBySubcategoryService = async (subcategory = '', category = '') => {

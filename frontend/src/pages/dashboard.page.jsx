@@ -47,11 +47,10 @@ const TRAVEL_CANONICAL_CATEGORIES = [
 
 const CANONICAL_CATEGORIES = [
   { category: 'IT Asset', label: 'IT Asset', count: 0, color: '#D97706', percentage: 0 },
-  { category: 'Office 365 & Collaboration', label: 'Office 365 & Collaboration', count: 0, color: '#475569', percentage: 0 },
+  { category: 'O365', label: 'O365', count: 0, color: '#475569', percentage: 0 },
   { category: 'Access & Security', label: 'Access & Security', count: 0, color: '#7C3AED', percentage: 0 },
-  { category: 'Network & Connectivity', label: 'Network & Connectivity', count: 0, color: '#0D9488', percentage: 0 },
-  { category: 'Security Tools & Policies', label: 'Security Tools & Policies', count: 0, color: '#DC2626', percentage: 0 },
-  { category: 'Server & Infra', label: 'Server & Infra', count: 0, color: '#2563EB', percentage: 0 }
+  { category: 'Network, Server & IT', label: 'Network, Server & IT', count: 0, color: '#0D9488', percentage: 0 },
+  { category: 'Security Tools & Policies', label: 'Security Tools & Policies', count: 0, color: '#DC2626', percentage: 0 }
 ];
 
 const CANONICAL_STATUSES = [

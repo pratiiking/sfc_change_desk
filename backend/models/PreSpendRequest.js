@@ -118,6 +118,14 @@ export const PreSpendRequest = sequelize.define(
       defaultValue: 1,
       field: 'approval_cycle'
     },
+    // Approval-matrix chain frozen at submission (see services/approvalChain.service.js).
+    // null on requests created before migration 050: they keep the legacy two-stage flow.
+    approvalChain: { type: DataTypes.JSONB, allowNull: true, field: 'approval_chain' },
+    // Number of chain steps already approved.
+    approvalStep: { type: DataTypes.SMALLINT, allowNull: false, defaultValue: 0, field: 'approval_step' },
+    // Optional amount per selected sub category, e.g. [{ name: 'Sponsorship', amount: 20000 }] (Marketing & Event).
+    subcategoryBreakdown: { type: DataTypes.JSONB, allowNull: true, field: 'subcategory_breakdown' },
+    expectedBusinessNextQuarter: { type: DataTypes.TEXT, allowNull: true, field: 'expected_business_next_quarter' },
     managerName: {
       type: DataTypes.VIRTUAL,
       get() { return this.managerRecord?.name ?? null; }

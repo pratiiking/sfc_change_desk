@@ -43,3 +43,12 @@ export const initialApprovalState = (cycle = 1) => ({
   approvalCycle: cycle,
   managerReviewEnteredAt: new Date()
 });
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The value to store in an approvals ledger's decider_role_id (a uuid FK to hot_desk_roles).
+ * A plain reporting manager has no elevated role: identity resolution gives them the
+ * code-only sentinel 'role-employee', which is not a real role row, so store null.
+ */
+export const storableDeciderRoleId = (roleId) => (UUID_RE.test(String(roleId || '')) ? roleId : null);

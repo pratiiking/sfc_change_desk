@@ -1,5 +1,5 @@
 import { Op } from 'sequelize';
-import { sequelize, Role, CatalogCategory, ChangeManagerCategory, ChangeImplementerCategory } from '../models/index.js';
+import { sequelize, Role, CatalogCategory, ChangeManagerCategory, ChangeImplementerCategory, CostApproverCategory } from '../models/index.js';
 import { Employee } from '../models/Employee.js';
 import { UserS8 } from '../models/UserS8.js';
 import { IdentityResolver } from './identityResolver.service.js';
@@ -42,6 +42,10 @@ const assertCanManage = async (actorRoleId, targetRoleId, action) => {
 // Throws if the actor is trying to grant a role at or above their own rank.
 const assertCanGrant = async (actorRoleId, newRoleId) => {
   const [actorRank, newRank] = await Promise.all([rankOf(actorRoleId), rankOf(newRoleId)]);
+  // A Super Admin may also grant Super Admin (the one exception to "strictly below your own rank").
+  // Nobody else can, and Super Admin still cannot modify or remove another Super Admin
+  // (assertCanManage), so this only ever adds one.
+  if (actorRoleId === ROLE.SUPER_ADMIN && newRoleId === ROLE.SUPER_ADMIN) return;
   if (actorRank >= newRank) {
     const err = new Error('You cannot assign a role at or above your own role level.');
     err.statusCode = 403;
@@ -129,6 +133,41 @@ export const updateChangeImplementerCategoriesService = async (userId, categoryI
 
   IdentityResolver.clearCache();
   return getChangeImplementerCategoriesService(userId);
+};
+
+// ---------- Category Assignments for Cost Approvers ----------
+
+// Categories a Cost Approver can be made responsible for: the Pre-Spend spend
+// categories plus the Change Request category that has a cost step (IT Asset).
+// A Cost Approver with no categories approves every category.
+export const COST_APPROVER_CATEGORY_OPTIONS = [
+  'IT Hardware',
+  'Software & SaaS',
+  'Professional Services',
+  'Marketing & Event',
+  'Facilities & Housekeeping',
+  'Employee Welfare',
+  'IT Asset'
+];
+
+export const getCostApproverCategoriesService = async (userId) => {
+  const where = userId ? { userId: toHotDeskUserId(userId) } : {};
+  const rows = await CostApproverCategory.findAll({ where, raw: true });
+  return rows.map((r) => ({ userId: r.userId, category: r.category }));
+};
+
+export const updateCostApproverCategoriesService = async (userId, categories = []) => {
+  const id = toHotDeskUserId(userId);
+  if (id === null) return [];
+  const wanted = Array.from(new Set((categories || []).map((c) => String(c).trim()).filter(Boolean)))
+    .filter((c) => COST_APPROVER_CATEGORY_OPTIONS.includes(c));
+  await sequelize.transaction(async (transaction) => {
+    await CostApproverCategory.destroy({ where: { userId: id }, transaction });
+    if (wanted.length > 0) {
+      await CostApproverCategory.bulkCreate(wanted.map((category) => ({ userId: id, category })), { transaction });
+    }
+  });
+  return getCostApproverCategoriesService(userId);
 };
 
 // ---------- Approver & Implementer Email Resolvers ----------
@@ -265,6 +304,16 @@ export const getBoardMemberEmails = async () => {
   return Array.from(new Set(users.map(u => (u.email || '').trim().toLowerCase()).filter(Boolean)));
 };
 
+// Emails of every hot_desk_users account holding one of the given roles.
+// Used by the approval-matrix engine to notify the holders of the next
+// approval step and the notify-only roles (Finance, Travel Manager, IT Admin).
+export const getEmailsByRoleIds = async (roleIds = []) => {
+  const ids = Array.from(new Set((roleIds || []).filter(Boolean)));
+  if (ids.length === 0) return [];
+  const users = await UserS8.findAll({ where: { roleId: { [Op.in]: ids } }, raw: true });
+  return Array.from(new Set(users.map((u) => (u.email || '').trim().toLowerCase()).filter(Boolean)));
+};
+
 export const getTravelDeskApproverEmails = async (isShortNotice = false) => {
   const roleIds = isShortNotice ? [ROLE.TRAVEL_ADMIN, ROLE.BOARD] : [ROLE.TRAVEL_ADMIN];
   const users = await UserS8.findAll({
@@ -319,7 +368,13 @@ export const getSettingsUsersService = async () => {
     ROLE.ADMIN_LEGACY,
     ROLE.CHANGE_MANAGER,
     ROLE.CHANGE_IMPLEMENTER,
-    ROLE.BOARD
+    ROLE.BOARD,
+    ROLE.TRAVEL_APPROVER,
+    ROLE.COST_APPROVER,
+    ROLE.IT_ADMIN,
+    ROLE.SOC_MANAGER,
+    ROLE.IT_SECURITY_APPROVER,
+    ROLE.FINANCE
   ];
 
   const users = await UserS8.findAll({
@@ -327,10 +382,18 @@ export const getSettingsUsersService = async () => {
     order: [['createdAt', 'DESC']]
   });
 
-  const [cmAssignments, ciAssignments] = await Promise.all([
+  const [cmAssignments, ciAssignments, costAssignments] = await Promise.all([
     ChangeManagerCategory.findAll({ raw: true }),
-    ChangeImplementerCategory.findAll({ raw: true })
+    ChangeImplementerCategory.findAll({ raw: true }),
+    CostApproverCategory.findAll({ raw: true })
   ]);
+
+  const costMap = new Map();
+  costAssignments.forEach((c) => {
+    const key = String(c.userId);
+    if (!costMap.has(key)) costMap.set(key, []);
+    costMap.get(key).push(c.category);
+  });
 
   const cmMap = new Map();
   cmAssignments.forEach((c) => {
@@ -367,6 +430,7 @@ export const getSettingsUsersService = async () => {
     const userCiCats = ciMap.get(userKey) || ciMap.get(`S8-${u.id}`) || ciMap.get(email) || [];
 
     results.push({
+      costCategories: costMap.get(userKey) || [],
       id: userKey,
       userKey,
       sourceId: u.id,
@@ -444,6 +508,13 @@ export const updateSettingsUserService = async (userKey, payload = {}, meta = {}
     await updateChangeImplementerCategoriesService(user.id, []);
   }
 
+  // Cost Approver: assigned categories (none = all categories).
+  if (user.roleId === ROLE.COST_APPROVER) {
+    await updateCostApproverCategoriesService(user.id, payload.costCategories || []);
+  } else {
+    await updateCostApproverCategoriesService(user.id, []);
+  }
+
   const name = [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email;
   const roleName = normalizeRole(user.roleId)?.roleName || 'Requester';
   await addAuditLog({
@@ -516,6 +587,9 @@ export const createSettingsUserService = async (payload = {}, meta = {}) => {
     if (ciCats.length > 0) {
       await updateChangeImplementerCategoriesService(user.id, ciCats);
     }
+  }
+  if (primaryRole.roleId === ROLE.COST_APPROVER && Array.isArray(payload.costCategories) && payload.costCategories.length > 0) {
+    await updateCostApproverCategoriesService(user.id, payload.costCategories);
   }
 
   await addAuditLog({

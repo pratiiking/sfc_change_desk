@@ -46,11 +46,10 @@ export const getFieldOptions = (field, currentUser) => {
 
 const CATEGORY_DESCRIPTIONS = {
   'IT Asset': 'Computers, hardware, software and licences',
-  'Office 365 & Collaboration': 'Mailboxes, Microsoft 365 licences and email services',
+  'O365': 'Mailboxes, Microsoft 365 licences and email services',
   'Access & Security': 'Application permissions and physical access',
-  'Network & Connectivity': 'Firewall rules, website access and VPN connections',
-  'Security Tools & Policies': 'Endpoint protection and security changes',
-  'Server & Infra': 'Server setup, lifecycle changes and OS patching'
+  'Network, Server & IT': 'Firewall rules, website access, VPN, server setup and OS patching',
+  'Security Tools & Policies': 'Endpoint protection and security changes'
 };
 
 const READONLY_FIELD_CLASS = 'box-border w-full cursor-not-allowed rounded-lg border border-border bg-input px-[0.85rem] py-[0.65rem] text-[0.85rem] text-muted-foreground outline-none';
@@ -811,7 +810,7 @@ function ChangeRequestFormPage({ onNavigate, user, initialData, searchQuery = ''
                   type="text"
                   readOnly
                   disabled
-                  value={selectedCategoryObj?.name || formData.category || 'Server & Infra'}
+                  value={selectedCategoryObj?.name || formData.category || 'Network, Server & IT'}
                   className={READONLY_FIELD_CLASS}
                 />
               </div>

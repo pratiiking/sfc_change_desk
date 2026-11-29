@@ -627,7 +627,7 @@ export default function ChangeRequestModal({ cr, onClose, onApprove, onReject, o
 
             <div>
               <div className="mb-1 text-[0.8rem] font-medium text-foreground">Category</div>
-              <div className="text-[0.85rem] text-muted-foreground">{cr.category || 'Server & Infra'}</div>
+              <div className="text-[0.85rem] text-muted-foreground">{cr.category || 'Network, Server & IT'}</div>
             </div>
 
             <div>

@@ -37,6 +37,7 @@ Fox systems (see `employees`/`UserS8`'s origin in `architecture.md`).
 | "Why does this role have this access?" | `hot_desk_roles.rank` for hierarchy, but **module access is separate** — check `permissions.lib.js` (frontend) and the relevant service's `isXxxAdmin` computation, not rank. |
 | "Who resolves a user's permissions?" | `services/identityResolver.service.js` — the one function (`resolveByEmail`/`resolveByKey`) everything funnels through, called on every request via `authenticateUser` middleware, not just at login. |
 | "Why isn't my role change doing anything?" | Check whether `normalizeRole()`/`ROLE_LOOKUP_MAP` in `config/constants.js` has a stale alias silently rewriting the role you picked (this has happened before — see Gotchas below). Verify directly against the DB, not just the API response, since a "success" response doesn't guarantee the write actually changed anything if normalization swapped it. |
+| "Who approves this request?" | The request's `approval_chain` (frozen at submit). Rules live in `config/approvalMatrix.js`; resolution in `services/approvalChain.core.js`. See `architecture.md` §3b. Rows with a NULL chain use the legacy two-stage flow below. |
 | "Where do Change Request/Pre-Spend/Travel approvers get computed?" | `getApproverEmails`/`getImplementerEmails`/`getBoardMemberEmails`/etc. in `services/userManagement.service.js`, which query `category_role_assignments` + fall back to flat `UserS8.roleId` queries. |
 | "Why did a Settings update throw a Postgres error about types?" | Check whether a value being compared against `category_role_assignments.user_id` (now a real integer FK) is being passed as a string or vice versa — Postgres doesn't implicitly cast `varchar = integer`. |
 
@@ -70,6 +71,15 @@ Fox systems (see `employees`/`UserS8`'s origin in `architecture.md`).
    before trusting that signal.
 
 ## Open items (known, deliberately not done yet)
+
+- **Approval matrix follow-ups:** IT Asset is still the old sub categories (*Laptop / Desktop*, *Other IT
+  Hardware*, ...), not the matrix's *New Procurement / Replacement / Repair / Scrap*. Approvals already route
+  correctly from the action chosen, so this is cosmetic; rebuilding it touches code-built form fields in
+  `catalog.service.js`, the restricted-action list and the catalog page fallback. The rules for cases the
+  sheet does not cover are assumptions (see `architecture.md` §3b). IT Asset procurement/repair/disposal and
+  physical access stay limited to people in the user table.
+- **Running migrations 050 and 051** is required before the new code works; reassign anyone holding *Admin* first,
+  and move the people who should approve travel to the new *Travel Desk Admin* role.
 
 - ~~Settings/"Manage Users" is Super-Admin-only at the route layer~~ — **resolved.** Ranks 1-4 (Super
   Admin, Board, Admin, module admins) now hold `settings.users.manage` and can reach the screen; ranks

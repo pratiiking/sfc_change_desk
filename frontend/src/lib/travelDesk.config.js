@@ -11,6 +11,19 @@ export const TRAVEL_DESK_FIELDS = {
     { name: 'Traveller', label: 'Traveller', type: 'input', required: true, full: false, placeholder: '', default: '' },
     { name: 'Purpose of visit', label: 'Purpose of visit', type: 'textarea', required: true, full: true, placeholder: 'Business reason, customer/project reference and expected outcome', default: '' },
     {
+      name: 'Flight type',
+      label: 'Domestic or international',
+      type: 'select',
+      required: true,
+      full: false,
+      placeholder: '',
+      default: 'Domestic',
+      options: [
+        { value: 'Domestic', label: 'Domestic' },
+        { value: 'International', label: 'International' }
+      ]
+    },
+    {
       name: 'Trip type',
       label: 'Trip type',
       type: 'select',

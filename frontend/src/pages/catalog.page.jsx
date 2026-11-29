@@ -7,15 +7,15 @@ import { apiFetch } from '../lib/apiFetch.lib';
 function ChangeCatalogPage({ onNavigate, searchQuery = '', initialData }) {
   const defaultItems = [
     // 1. Server & Infra
-    { id: 'subcat-srv-lc', title: 'Server Lifecycle', category: 'Server & Infra', description: 'Create, modify, migrate, or hosting server instances.', sla: '3 business days', iconBg: '#EBF5FF', iconColor: '#2563EB' },
-    { id: 'subcat-srv-patch', title: 'OS / Patching', category: 'Server & Infra', description: 'Upgrade operating system version or apply security kernel patches.', sla: '5 business days', iconBg: '#D1FAE5', iconColor: '#059669' },
-    { id: 'subcat-srv-oth', title: 'Other Server Changes', category: 'Server & Infra', description: 'Any other changes related to server infrastructure.', sla: '3 business days', iconBg: '#EBF5FF', iconColor: '#2563EB' },
+    { id: 'subcat-srv-lc', title: 'Server Lifecycle', category: 'Network, Server & IT', description: 'Create, modify, migrate, or hosting server instances.', sla: '3 business days', iconBg: '#EBF5FF', iconColor: '#2563EB' },
+    { id: 'subcat-srv-patch', title: 'OS / Patching', category: 'Network, Server & IT', description: 'Upgrade operating system version or apply security kernel patches.', sla: '5 business days', iconBg: '#D1FAE5', iconColor: '#059669' },
+    { id: 'subcat-srv-oth', title: 'Other Server Changes', category: 'Network, Server & IT', description: 'Any other changes related to server infrastructure.', sla: '3 business days', iconBg: '#EBF5FF', iconColor: '#2563EB' },
 
     // 2. Network & Connectivity
-    { id: 'subcat-net-fw', title: 'Firewall / Port', category: 'Network & Connectivity', description: 'Open ports, modify rules, or close firewall traffic rules.', sla: '2 business days', iconBg: '#F3E8FF', iconColor: '#7C3AED' },
-    { id: 'subcat-net-proxy', title: 'Proxy / URL Access', category: 'Network & Connectivity', description: 'Allow or block website URLs and web gateway categories.', sla: '1 business day', iconBg: '#FEF3C7', iconColor: '#D97706' },
-    { id: 'subcat-net-vpn', title: 'VPN', category: 'Network & Connectivity', description: 'Request, modify, or revoke SSL user VPN or IPsec tunnel access.', sla: '2 business days', iconBg: '#F3E8FF', iconColor: '#7C3AED' },
-    { id: 'subcat-net-oth', title: 'Other Network Changes', category: 'Network & Connectivity', description: 'Other network & routing related change requests.', sla: '3 business days', iconBg: '#F3E8FF', iconColor: '#7C3AED' },
+    { id: 'subcat-net-fw', title: 'Firewall / Port', category: 'Network, Server & IT', description: 'Open ports, modify rules, or close firewall traffic rules.', sla: '2 business days', iconBg: '#F3E8FF', iconColor: '#7C3AED' },
+    { id: 'subcat-net-proxy', title: 'Proxy / URL Access', category: 'Network, Server & IT', description: 'Allow or block website URLs and web gateway categories.', sla: '1 business day', iconBg: '#FEF3C7', iconColor: '#D97706' },
+    { id: 'subcat-net-vpn', title: 'VPN', category: 'Network, Server & IT', description: 'Request, modify, or revoke SSL user VPN or IPsec tunnel access.', sla: '2 business days', iconBg: '#F3E8FF', iconColor: '#7C3AED' },
+    { id: 'subcat-net-oth', title: 'Other Network Changes', category: 'Network, Server & IT', description: 'Other network & routing related change requests.', sla: '3 business days', iconBg: '#F3E8FF', iconColor: '#7C3AED' },
 
     // 3. Access & Security
     { id: 'subcat-acc-app', title: 'Application Access', category: 'Access & Security', description: 'Request, modify, or revoke application role access entitlements.', sla: '1 business day', iconBg: '#FEF3C7', iconColor: '#D97706' },
@@ -30,9 +30,9 @@ function ChangeCatalogPage({ onNavigate, searchQuery = '', initialData }) {
     { id: 'subcat-asset-oth', title: 'Other IT Asset Requests', category: 'IT Asset', description: 'Other IT asset procurement & inventory change requests.', sla: '3 business days', iconBg: '#F1F5F9', iconColor: '#475569' },
 
     // 5. Office 365 & Collaboration
-    { id: 'subcat-o365-mb', title: 'Mailbox', category: 'Office 365 & Collaboration', description: 'Create email ID, add alias, or disable/revoke Exchange mailbox.', sla: '1 business day', iconBg: '#FEF3C7', iconColor: '#D97706' },
-    { id: 'subcat-o365-lic', title: 'M365 License', category: 'Office 365 & Collaboration', description: 'Request, upgrade/downgrade, or remove Microsoft 365 licenses.', sla: '1 business day', iconBg: '#FEF3C7', iconColor: '#D97706' },
-    { id: 'subcat-o365-oth', title: 'Other Email / M365 Requests', category: 'Office 365 & Collaboration', description: 'Other email, Teams, & Microsoft 365 related change requests.', sla: '2 business days', iconBg: '#FEF3C7', iconColor: '#D97706' },
+    { id: 'subcat-o365-mb', title: 'Mailbox', category: 'O365', description: 'Create email ID, add alias, or disable/revoke Exchange mailbox.', sla: '1 business day', iconBg: '#FEF3C7', iconColor: '#D97706' },
+    { id: 'subcat-o365-lic', title: 'M365 License', category: 'O365', description: 'Request, upgrade/downgrade, or remove Microsoft 365 licenses.', sla: '1 business day', iconBg: '#FEF3C7', iconColor: '#D97706' },
+    { id: 'subcat-o365-oth', title: 'Other Email / M365 Requests', category: 'O365', description: 'Other email, Teams, & Microsoft 365 related change requests.', sla: '2 business days', iconBg: '#FEF3C7', iconColor: '#D97706' },
 
     // 6. Security Tools & Policies
     { id: 'subcat-sec-ep', title: 'Endpoint Agent', category: 'Security Tools & Policies', description: 'Remove security agent, modify EDR policy, or request exceptions.', sla: '2 business days', iconBg: '#FEE2E2', iconColor: '#DC2626' },
@@ -41,11 +41,10 @@ function ChangeCatalogPage({ onNavigate, searchQuery = '', initialData }) {
 
   const DEFAULT_CATEGORIES = [
     { id: 'cat-asset', name: 'IT Asset' },
-    { id: 'cat-o365', name: 'Office 365 & Collaboration' },
+    { id: 'cat-o365', name: 'O365' },
     { id: 'cat-acc', name: 'Access & Security' },
-    { id: 'cat-net', name: 'Network & Connectivity' },
-    { id: 'cat-sec', name: 'Security Tools & Policies' },
-    { id: 'cat-srv', name: 'Server & Infra' }
+    { id: 'cat-net', name: 'Network, Server & IT' },
+    { id: 'cat-sec', name: 'Security Tools & Policies' }
   ];
 
   const [activeCategory, setActiveCategory] = useState(() => {

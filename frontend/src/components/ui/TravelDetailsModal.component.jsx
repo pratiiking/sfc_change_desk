@@ -65,7 +65,7 @@ const formatCleanTime = (d) => {
   }
 };
 
-export default function TravelDetailsModal({ item, onClose, onApprove, onReject, user }) {
+export default function TravelDetailsModal({ item, onClose, onApprove, onReject, onBook, user }) {
   if (!item) return null;
 
   const [actionPrompt, setActionPrompt] = useState(null); // 'approve' | 'reject'
@@ -193,6 +193,8 @@ export default function TravelDetailsModal({ item, onClose, onApprove, onReject,
         await onApprove(item.id, 'approve', commentInput.trim());
       } else if (actionPrompt === 'reject' && onReject) {
         await onReject(item.id, 'reject', commentInput.trim());
+      } else if (actionPrompt === 'book' && onBook) {
+        await onBook(item.id, 'book', commentInput.trim());
       }
       onClose();
     } catch (err) {
@@ -673,12 +675,12 @@ export default function TravelDetailsModal({ item, onClose, onApprove, onReject,
               }`}
             >
               <div className={`text-[0.85rem] font-bold ${actionPrompt === 'approve' ? 'text-[#065F46]' : 'text-[#991B1B]'}`}>
-                {actionPrompt === 'approve' ? 'Approve Travel Request' : 'Reject Travel Request'}
+                {actionPrompt === 'approve' ? 'Approve Travel Request' : actionPrompt === 'book' ? 'Mark as Booked' : 'Reject Travel Request'}
               </div>
               <textarea
                 value={commentInput}
                 onChange={(e) => setCommentInput(e.target.value)}
-                placeholder={actionPrompt === 'approve' ? 'Add approval note (optional)...' : 'State reason for rejection...'}
+                placeholder={actionPrompt === 'approve' ? 'Add approval note (optional)...' : actionPrompt === 'book' ? 'Booking reference / ticket details (required)...' : 'State reason for rejection...'}
                 rows={2}
                 className="box-border w-full rounded-md border border-border px-3 py-2 text-[0.825rem] outline-none [font-family:inherit]"
               />
@@ -693,10 +695,10 @@ export default function TravelDetailsModal({ item, onClose, onApprove, onReject,
                 <button
                   type="button"
                   onClick={handleActionSubmit}
-                  disabled={isSubmittingAction}
-                  className={`cursor-pointer rounded-md border-0 px-4 py-[0.45rem] text-[0.8rem] font-semibold text-white ${actionPrompt === 'approve' ? 'bg-[#059669]' : 'bg-[#DC2626]'}`}
+                  disabled={isSubmittingAction || (actionPrompt === 'book' && !commentInput.trim())}
+                  className={`cursor-pointer rounded-md border-0 px-4 py-[0.45rem] text-[0.8rem] font-semibold text-white ${actionPrompt === 'approve' || actionPrompt === 'book' ? 'bg-[#059669]' : 'bg-[#DC2626]'}`}
                 >
-                  {isSubmittingAction ? 'Processing...' : actionPrompt === 'approve' ? 'Confirm Approval' : 'Confirm Rejection'}
+                  {isSubmittingAction ? 'Processing...' : actionPrompt === 'approve' ? 'Confirm Approval' : actionPrompt === 'book' ? 'Confirm Booking' : 'Confirm Rejection'}
                 </button>
               </div>
             </div>
@@ -712,6 +714,15 @@ export default function TravelDetailsModal({ item, onClose, onApprove, onReject,
           >
             Close
           </button>
+
+          {item.canBook === true && onBook && !actionPrompt && (
+            <button
+              onClick={() => setActionPrompt('book')}
+              className="cursor-pointer rounded-lg border-0 bg-[#059669] px-5 py-[0.55rem] text-[0.85rem] font-semibold text-white"
+            >
+              Mark as Booked
+            </button>
+          )}
 
           {canActOnModal && (onApprove || onReject) && !actionPrompt && (
             <div className="flex gap-3">
